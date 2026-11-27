@@ -14,6 +14,7 @@ const MANAGED_FILES: &[&str] = &[
     "addons/counterstrikesharp/plugins/BotRandomizer/BotRandomizer.dll",
     "addons/counterstrikesharp/plugins/BotState/BotState.dll",
     "addons/counterstrikesharp/plugins/NadeSystem/NadeSystem.dll",
+    "addons/counterstrikesharp/plugins/PlusTactics/PlusTactics.dll",
     "addons/counterstrikesharp/plugins/RayTraceImpl/RayTraceImpl.dll",
     "addons/counterstrikesharp/plugins/RoundDamageRecap/RoundDamageRecap.dll",
     "addons/counterstrikesharp/plugins/PlusMatchCoordinator/PlusMatchCoordinator.dll",
