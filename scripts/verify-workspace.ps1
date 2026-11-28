@@ -175,6 +175,14 @@ if ($botAimImprover -match 'MemoryFunction|DynamicHook|\.Hook\(' -or
 # cannot publish its meta interface the capability resolves to null, so every
 # point looks visible and the aim override fires through walls.
 $traceHelper = "Trace.TraceEndShape("
+
+# Smoke is not world geometry, so the trace cannot see it. The aim override has
+# to reject points hidden behind a live smoke separately.
+if (-not $botAimImprover.Contains('smokegrenade_projectile') -or
+    -not $botAimImprover.Contains('PointBlockedBySmoke')) {
+    Add-Failure 'BotAimImprover must treat live smokes as line-of-sight blockers.'
+}
+
 if ($botAimImprover -match 'RayTraceAPI|CRayTraceInterface' -or
     -not $botAimImprover.Contains($traceHelper)) {
     Add-Failure 'BotAimImprover must trace line of sight with the CounterStrikeSharp Trace helper.'

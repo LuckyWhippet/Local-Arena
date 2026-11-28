@@ -113,6 +113,16 @@ public class BotAimImprover : BasePlugin
     private readonly Dictionary<int, CachedAimTarget> _cachedTargets = new();
     private readonly Dictionary<int, int> _consecutiveErrorsByController = new();
 
+    // CS2 smoke volumes. The world trace only knows brushes, so a live smoke has
+    // to be tested separately or bots keep shooting through it.
+    private const string SmokeDesignerName = "smokegrenade_projectile";
+    private const float SmokeRadius = 144f;
+    private const float SmokeLifetimeSeconds = 18f;
+    private const float SmokeRefreshSeconds = 0.5f;
+    private readonly List<(Vector Center, float Radius)> _activeSmokes = new();
+    private float _nextSmokeRefresh;
+    private int _reportedSmokeCount;
+
     // One-shot flag so we log a single confirmation that overrides are actually firing.
     private bool _firstOverrideLogged = false;
 
@@ -173,6 +183,11 @@ public class BotAimImprover : BasePlugin
     {
         float now = Server.CurrentTime;
         if (!_managedAimActive) return;
+        if (now >= _nextSmokeRefresh || now < _nextSmokeRefresh - SmokeRefreshSeconds)
+        {
+            _nextSmokeRefresh = now + SmokeRefreshSeconds;
+            RefreshActiveSmokes();
+        }
         bool refreshTargets = now >= _nextAimUpdate;
         if (refreshTargets) _nextAimUpdate = now + AimUpdateInterval;
 
@@ -390,6 +405,69 @@ public class BotAimImprover : BasePlugin
                  || float.IsInfinity(x) || float.IsInfinity(y) || float.IsInfinity(z));
     }
 
+    // A deployed smoke hides everything behind it. The trace below only knows
+    // world brushes, so each live smoke sphere is tested against the same
+    // segment: if the segment passes within the radius the shot is blocked.
+    private void RefreshActiveSmokes()
+    {
+        _activeSmokes.Clear();
+        int seen = 0;
+        int deployed = 0;
+        try
+        {
+            int now = Server.TickCount;
+            int lifetimeTicks = (int)(SmokeLifetimeSeconds / Server.TickInterval);
+            foreach (var smoke in Utilities.FindAllEntitiesByDesignerName<CSmokeGrenadeProjectile>(SmokeDesignerName))
+            {
+                seen++;
+                if (smoke is { IsValid: true, DidSmokeEffect: true }) deployed++;
+                if (smoke is not { IsValid: true } || !smoke.DidSmokeEffect) continue;
+                // The projectile entity outlives the cloud, so the detonation tick
+                // decides whether this one still blocks sight.
+                int age = now - smoke.SmokeEffectTickBegin;
+                if (smoke.SmokeEffectTickBegin > 0 && (age < 0 || age > lifetimeTicks)) continue;
+                var origin = smoke.SmokeDetonationPos;
+                _activeSmokes.Add((new Vector(origin.X, origin.Y, origin.Z), SmokeRadius));
+            }
+        }
+        catch
+        {
+            // A smoke entity can be torn down between enumeration and the read.
+            // Treat that as "no smoke" rather than breaking every aim update.
+        }
+
+        // Log transitions only: a live match would otherwise fill the log every
+        // time a projectile spawns.
+        if (_activeSmokes.Count != _reportedSmokeCount)
+        {
+            _reportedSmokeCount = _activeSmokes.Count;
+            Logger.LogInformation(
+                _activeSmokes.Count == 0
+                    ? "[BotAimImprover] No live smoke; line of sight is world geometry only."
+                    : "[BotAimImprover] {Count} live smoke cloud(s) now block line of sight.",
+                _activeSmokes.Count);
+        }
+        _ = seen;
+        _ = deployed;
+    }
+
+    private bool PointBlockedBySmoke(Vector eye, float tx, float ty, float tz)
+    {
+        if (_activeSmokes.Count == 0) return false;
+        foreach (var (center, radius) in _activeSmokes)
+        {
+            // Shortest distance from the smoke centre to the eye→target segment.
+            float abx = tx - eye.X, aby = ty - eye.Y, abz = tz - eye.Z;
+            float acx = center.X - eye.X, acy = center.Y - eye.Y, acz = center.Z - eye.Z;
+            float abLenSq = abx * abx + aby * aby + abz * abz;
+            if (abLenSq < 1e-4f) continue;
+            float t = Math.Clamp((acx * abx + acy * aby + acz * abz) / abLenSq, 0f, 1f);
+            float dx = acx - t * abx, dy = acy - t * aby, dz = acz - t * abz;
+            if (dx * dx + dy * dy + dz * dz <= radius * radius) return true;
+        }
+        return false;
+    }
+
     // World-only LoS test from eye to target point. True if unobstructed (>= 0.999).
     //
     // This used to go through the RayTrace MetaMod plugin. That plugin only works
@@ -398,10 +476,11 @@ public class BotAimImprover : BasePlugin
     // and left the aim override pointing through walls. CounterStrikeSharp ships
     // the same world trace in Modules.Utils.Trace, so line of sight no longer
     // depends on a native module.
-    private static bool PointVisibleFromEye(Vector eye, float tx, float ty, float tz)
+    private bool PointVisibleFromEye(Vector eye, float tx, float ty, float tz)
     {
         try
         {
+            if (PointBlockedBySmoke(eye, tx, ty, tz)) return false;
             var end = new Vector(tx, ty, tz);
             var options = new TraceOptions { InteractsWith = Masks.SolidBrushOnly };
             var result = Trace.TraceEndShape(eye, end, null, options);
