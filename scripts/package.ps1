@@ -216,6 +216,14 @@ Copy-Item -LiteralPath (Join-Path $repo "addons\BotHider\bot_info.json") -Destin
 Copy-Item -LiteralPath (Join-Path $repo "addons\BotHider\gamedata.json") -Destination (Join-Path $payload "addons\BotHider\gamedata.json") -Force
 Copy-Item -LiteralPath (Join-Path $repo "addons\BotHider\map_whitelist.json") -Destination (Join-Path $payload "addons\BotHider\map_whitelist.json") -Force
 Copy-Item -LiteralPath (Join-Path $repo "addons\metamod\BotHider.vdf") -Destination (Join-Path $payload "addons\metamod\BotHider.vdf") -Force
+
+# The upstream archive still lists RayTrace. The fork no longer ships it: the
+# native module stopped publishing its meta interface, so the managed bridge
+# only threw. Every trace now goes through the CounterStrikeSharp helper.
+$upstreamRayTraceVdf = Join-Path $payload "addons\metamod\RayTrace.vdf"
+if (Test-Path -LiteralPath $upstreamRayTraceVdf) {
+    Remove-Item -LiteralPath $upstreamRayTraceVdf -Force
+}
 Copy-Item -LiteralPath (Join-Path $repo "cfg\my_bot_ffa_config.cfg") -Destination (Join-Path $payload "cfg\my_bot_ffa_config.cfg") -Force
 Copy-Item -LiteralPath (Join-Path $repo "cfg\my_bot_normal_config.cfg") -Destination (Join-Path $payload "cfg\my_bot_normal_config.cfg") -Force
 
