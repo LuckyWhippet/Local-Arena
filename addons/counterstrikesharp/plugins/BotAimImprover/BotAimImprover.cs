@@ -2,8 +2,6 @@ using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Core.Attributes;
 using CounterStrikeSharp.API.Modules.Utils;
-using CounterStrikeSharp.API.Core.Capabilities;
-using RayTraceAPI;
 using Microsoft.Extensions.Logging;
 using MatchCore;
 
@@ -89,8 +87,6 @@ public class BotAimImprover : BasePlugin
         12, 13, 14, 15,  // L_THIGH, R_THIGH, L_SHIN, R_SHIN
         16               // FEET
     };
-    private static readonly PluginCapability<CRayTraceInterface> _rayTraceCapability =
-        new("raytrace:craytraceinterface");
     private const float AimUpdateInterval = 0.05f;
 
     // Aim mode controlled by the `bot_aim` console command:
@@ -395,16 +391,21 @@ public class BotAimImprover : BasePlugin
     }
 
     // World-only LoS test from eye to target point. True if unobstructed (>= 0.999).
-    private bool PointVisibleFromEye(Vector eye, float tx, float ty, float tz)
+    //
+    // This used to go through the RayTrace MetaMod plugin. That plugin only works
+    // while its native module publishes a meta interface; when the module fails to
+    // load the capability resolves to null, which made every point look visible
+    // and left the aim override pointing through walls. CounterStrikeSharp ships
+    // the same world trace in Modules.Utils.Trace, so line of sight no longer
+    // depends on a native module.
+    private static bool PointVisibleFromEye(Vector eye, float tx, float ty, float tz)
     {
         try
         {
-            var rt = _rayTraceCapability.Get();
-            if (rt == null) return true; // RayTrace not loaded -> don't block
             var end = new Vector(tx, ty, tz);
-            var opts = new RayTraceAPI.TraceOptions(InteractionLayers.MASK_WORLD_ONLY);
-            rt.TraceEndShape(eye, end, null, opts, out RayTraceAPI.TraceResult res);
-            return res.Fraction >= 0.999f;
+            var options = new TraceOptions { InteractsWith = Masks.SolidBrushOnly };
+            var result = Trace.TraceEndShape(eye, end, null, options);
+            return result.Fraction >= 0.999f;
         }
         catch { return true; }
     }

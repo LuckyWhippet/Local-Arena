@@ -171,6 +171,19 @@ if ($botAimImprover -match 'MemoryFunction|DynamicHook|\.Hook\(' -or
     $botBehaviorPolicy -notmatch 'BotAimMode\.Head => BotAimPriority\.Head') {
     Add-Failure "BotAimImprover must use managed CCSBot schema targeting without native function hooks or manual offsets."
 }
+# Line of sight must not depend on the RayTrace native module: when that module
+# cannot publish its meta interface the capability resolves to null, so every
+# point looks visible and the aim override fires through walls.
+$traceHelper = "Trace.TraceEndShape("
+if ($botAimImprover -match 'RayTraceAPI|CRayTraceInterface' -or
+    -not $botAimImprover.Contains($traceHelper)) {
+    Add-Failure 'BotAimImprover must trace line of sight with the CounterStrikeSharp Trace helper.'
+}
+$nadeDecision = Get-Content -LiteralPath (Join-Path $repo 'addons/counterstrikesharp/plugins/NadeSystem/NadeSystemPlugin.Decision.cs') -Raw
+if ($nadeDecision -match 'RayTraceAPI' -or -not $nadeDecision.Contains($traceHelper)) {
+    Add-Failure "NadeSystem must trace with the CounterStrikeSharp Trace helper."
+}
+
 $panelBackend = Get-Content -LiteralPath (Join-Path $repo "Panel/src-tauri/src/lib.rs") -Raw
 if ($panelBackend -match 'aim_supported: true' -or
     $panelBackend -notmatch 'aim_supported,' -or

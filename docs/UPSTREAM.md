@@ -28,8 +28,10 @@ The machine-readable source of truth is `scripts/dependencies.json`.
   next to the plugin DLL.
 - BotAI, BotAimImprover, BotBuy, BotRandomizer, BotState, and NadeSystem are rebuilt from the pinned source tree
   so release DLLs never replace post-release fixes.
-- BotAimImprover and NadeSystem receive `RayTraceApi.dll` from the verified v1.0.16 archive through an
-  explicit MSBuild property; clean builds do not depend on an ignored `libs` file left on the developer machine.
+- NadeSystem receives `RayTraceApi.dll` from the verified v1.0.16 archive through an explicit MSBuild property;
+  clean builds do not depend on an ignored `libs` file left on the developer machine. BotAimImprover traces
+  through the CounterStrikeSharp `Trace` helper instead, so line of sight keeps working even when the
+  RayTrace native module cannot expose its meta interface.
 - Plus-built `BotHiderImpl`, `BotHiderApi`, `BotControllerImpl`, and `BotControllerApi` assemblies overlay
   their upstream locations.
 - The Plus Panel replaces the upstream Panel executable while retaining the same standalone workflow.
