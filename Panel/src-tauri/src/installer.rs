@@ -34,13 +34,11 @@ const UPSTREAM_MARKERS: &[&str] = &[
     "addons/counterstrikesharp/plugins/NadeSystem/NadeSystem.dll",
     "addons/metamod/BotHider.vdf",
     "addons/metamod/BotVision.vdf",
-    "addons/metamod/RayTrace.vdf",
 ];
 
 const SUITE_OWNED_ROOTS: &[&str] = &[
     "addons/BotHider",
     "addons/BotController",
-    "addons/RayTrace",
     "addons/counterstrikesharp/api",
     "addons/counterstrikesharp/bin",
     "addons/counterstrikesharp/dotnet",
@@ -57,7 +55,6 @@ const SUITE_OWNED_ROOTS: &[&str] = &[
     "addons/counterstrikesharp/plugins/BotState",
     "addons/counterstrikesharp/plugins/NadeSystem",
     "addons/counterstrikesharp/plugins/PlayerKnifeCustomizer",
-    "addons/counterstrikesharp/plugins/RayTraceImpl",
     "addons/counterstrikesharp/plugins/RoundDamageRecap",
     "addons/counterstrikesharp/plugins/TeamLineupInjector",
     "addons/counterstrikesharp/plugins/OfflineMatchTelemetry",
@@ -72,7 +69,6 @@ const SUITE_OWNED_FILES: &[&str] = &[
     "addons/metamod_x64.vdf",
     "addons/metamod/BotController.vdf",
     "addons/metamod/BotHider.vdf",
-    "addons/metamod/RayTrace.vdf",
     "addons/metamod/counterstrikesharp.vdf",
     "addons/metamod/metaplugins.ini",
     "cfg/bot_buy.cfg",

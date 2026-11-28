@@ -118,8 +118,6 @@ if (-not $SkipBuild) {
 $upstreamZip = Get-VerifiedAsset $manifest.upstream.windowsAsset
 $metamodZip = Get-VerifiedAsset $manifest.metamod.windowsAsset
 $counterStrikeSharpZip = Get-VerifiedAsset $manifest.counterStrikeSharp.windowsAsset
-$rayTraceCssArchive = Get-VerifiedAsset $manifest.rayTrace.cssAsset
-$rayTraceWindowsArchive = Get-VerifiedAsset $manifest.rayTrace.windowsAsset
 $botHiderZip = Get-VerifiedAsset $manifest.botHider.windowsAsset
 
 Assert-ChildPath $cache $stage
@@ -131,14 +129,10 @@ New-Item -ItemType Directory -Path $stage,$extract -Force | Out-Null
 $upstreamExtract = Join-Path $extract "upstream"
 $metamodExtract = Join-Path $extract "metamod"
 $counterStrikeSharpExtract = Join-Path $extract "counterstrikesharp"
-$rayTraceCssExtract = Join-Path $extract "raytrace-css"
-$rayTraceWindowsExtract = Join-Path $extract "raytrace-windows"
 $botHiderExtract = Join-Path $extract "bothider"
 Expand-Archive -LiteralPath $upstreamZip -DestinationPath $upstreamExtract
 Expand-Archive -LiteralPath $metamodZip -DestinationPath $metamodExtract
 Expand-Archive -LiteralPath $counterStrikeSharpZip -DestinationPath $counterStrikeSharpExtract
-Expand-TarGz $rayTraceCssArchive $rayTraceCssExtract
-Expand-TarGz $rayTraceWindowsArchive $rayTraceWindowsExtract
 Expand-Archive -LiteralPath $botHiderZip -DestinationPath $botHiderExtract
 
 $payloadCandidates = @((Get-Item -LiteralPath $upstreamExtract)) +
@@ -206,23 +200,6 @@ Copy-Tree $metamodAddons (Join-Path $payload "addons")
 $counterStrikeSharpAddons = Join-Path $counterStrikeSharpExtract "addons"
 if (-not (Test-Path -LiteralPath $counterStrikeSharpAddons)) { throw "CounterStrikeSharp archive has no addons payload." }
 Copy-Tree $counterStrikeSharpAddons (Join-Path $payload "addons")
-
-$rayTraceCssRoot = Get-ChildItem -LiteralPath $rayTraceCssExtract -Directory -Recurse |
-    Where-Object { Test-Path (Join-Path $_.FullName "counterstrikesharp\plugins\RayTraceImpl") } |
-    Select-Object -First 1
-if (-not $rayTraceCssRoot) { throw "Could not locate the RayTrace CounterStrikeSharp payload." }
-Copy-Tree (Join-Path $rayTraceCssRoot.FullName "counterstrikesharp") (Join-Path $payload "addons\counterstrikesharp")
-
-$rayTraceNativeCandidates = @((Get-Item -LiteralPath $rayTraceWindowsExtract)) +
-    @(Get-ChildItem -LiteralPath $rayTraceWindowsExtract -Directory -Recurse)
-$rayTraceNativeRoot = $rayTraceNativeCandidates |
-    Where-Object { (Test-Path (Join-Path $_.FullName "RayTrace\bin\win64\RayTrace.dll")) -and
-        (Test-Path (Join-Path $_.FullName "metamod\RayTrace.vdf")) } |
-    Select-Object -First 1
-if (-not $rayTraceNativeRoot) { throw "Could not locate the native RayTrace payload." }
-Copy-Tree (Join-Path $rayTraceNativeRoot.FullName "RayTrace") (Join-Path $payload "addons\RayTrace")
-Copy-Item -LiteralPath (Join-Path $rayTraceNativeRoot.FullName "metamod\RayTrace.vdf") `
-    -Destination (Join-Path $payload "addons\metamod\RayTrace.vdf") -Force
 
 $botHiderAddons = Get-ChildItem -LiteralPath $botHiderExtract -Directory -Recurse |
     Where-Object { $_.Name -eq "addons" -and (Test-Path (Join-Path $_.FullName "BotHider")) } |
@@ -456,7 +433,6 @@ $manifestEntries = foreach ($topLevel in @("addons", "cfg", "overrides")) {
             ($relative -split "/")[3]
         }
         elseif ($relative -like "addons/BotHider/*") { "BotHider" }
-        elseif ($relative -like "addons/RayTrace/*") { "RayTrace" }
         elseif ($relative -like "cfg/*") { "configuration" }
         elseif ($relative -like "overrides/*") { "overrides" }
         else { "runtime" }

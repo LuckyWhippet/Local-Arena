@@ -524,8 +524,6 @@ if ($PackageRoot) {
         "addons/metamod/BotController.vdf",
         "addons/metamod/bin/win64/server.dll",
         "addons/counterstrikesharp/bin/win64/counterstrikesharp.dll",
-        "addons/RayTrace/bin/win64/RayTrace.dll",
-        "addons/counterstrikesharp/plugins/RayTraceImpl/RayTraceImpl.dll",
         "addons/counterstrikesharp/plugins/BotAI/BotAI.dll",
         "addons/counterstrikesharp/plugins/PlusRoundRules/PlusRoundRules.dll",
         "addons/counterstrikesharp/plugins/PlusTactics/PlusTactics.dll",
@@ -765,9 +763,7 @@ if ($PackageRoot) {
         @{ Relative = "addons/metamod/bin/win64/server.dll"; Hash = $manifest.metamod.windowsLoaderSha256; Label = "Metamod" },
         @{ Relative = "addons/counterstrikesharp/bin/win64/counterstrikesharp.dll"; Hash = $manifest.counterStrikeSharp.windowsCoreSha256; Label = "CounterStrikeSharp" },
         @{ Relative = "addons/BotController/bin/win64/BotController.dll"; Hash = $manifest.botController.windowsDllSha256; Label = "BotController native" },
-        @{ Relative = "addons/BotVision/bin/win64/BotVision.dll"; Hash = $manifest.botVision.windowsDllSha256; Label = "BotVision native" },
-        @{ Relative = "addons/RayTrace/bin/win64/RayTrace.dll"; Hash = $manifest.rayTrace.windowsDllSha256; Label = "RayTrace native" },
-        @{ Relative = "addons/counterstrikesharp/plugins/RayTraceImpl/RayTraceImpl.dll"; Hash = $manifest.rayTrace.cssImplSha256; Label = "RayTrace CSS" }
+        @{ Relative = "addons/BotVision/bin/win64/BotVision.dll"; Hash = $manifest.botVision.windowsDllSha256; Label = "BotVision native" }
     )
     foreach ($runtime in $pinnedRuntimeFiles) {
         $runtimePath = Join-Path $package $runtime.Relative

@@ -40,22 +40,6 @@
     },
     "windowsCoreSha256": "dba4ff1ac77816873dff4a17c9f1c4fd35cf08c9df4104cd3e7c73208bc12bb8"
   },
-  "rayTrace": {
-    "repository": "https://github.com/FUNPLAY-pro-CS2/Ray-Trace",
-    "release": "v1.0.16",
-    "cssAsset": {
-      "name": "RayTrace-CSS-API-v1.0.16.tar.gz",
-      "url": "https://github.com/FUNPLAY-pro-CS2/Ray-Trace/releases/download/v1.0.16/RayTrace-CSS-API-v1.0.16.tar.gz",
-      "sha256": "e865ca551da35af31dc70f271840d1dce932a84e1c1bd27aa5ad3191efe6e1d4"
-    },
-    "windowsAsset": {
-      "name": "RayTrace-MM-v1.0.16-windows.tar.gz",
-      "url": "https://github.com/FUNPLAY-pro-CS2/Ray-Trace/releases/download/v1.0.16/RayTrace-MM-v1.0.16-windows.tar.gz",
-      "sha256": "020b7b49cb249793a6840af3edfaf8d07c3c8a8069c8246972d113d047429c59"
-    },
-    "windowsDllSha256": "5b18a8d43acc500960368875dd8670b695b3ea3f467832bbf61fe4989ab44093",
-    "cssImplSha256": "301ac4ed23ae75c220ab88f6bb9604822eac32a94285fea8d2c388e5fd4420e0"
-  },
   "botHider": {
     "repository": "https://github.com/XBribo/CS2-Bot-Hider",
     "release": "v0.7.2",
