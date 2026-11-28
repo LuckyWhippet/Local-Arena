@@ -7,7 +7,6 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>BotControllerApi</AssemblyName>
     <RootNamespace>BotControllerApi</RootNamespace>
-    <AppendTargetFrameworkToOutputPath>true</AppendTargetFrameworkToOutputPath>
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
 

@@ -184,6 +184,7 @@ export default function TacticalBoard({ csgo, onBack }: Props) {
   const roundPicked = useRef(false);
 
   useEffect(() => {
+    if (!csgo) { setLoading(false); return; }
     let cancelled = false;
     setLoading(true);
     api.listCs2ssTacticalMatches(csgo)
@@ -201,6 +202,7 @@ export default function TacticalBoard({ csgo, onBack }: Props) {
   // Roles are decoration: an install without bot profiles, or a human player,
   // simply stays in the "Unknown" bucket instead of surfacing an error.
   useEffect(() => {
+    if (!csgo) return;
     let cancelled = false;
     api.getCs2ssBotRoles(csgo)
       .then(list => { if (!cancelled) setBotRoles(list); })
@@ -209,7 +211,7 @@ export default function TacticalBoard({ csgo, onBack }: Props) {
   }, [csgo]);
 
   useEffect(() => {
-    if (!matchId) return;
+    if (!csgo || !matchId) return;
     let cancelled = false;
     setLoading(true);
     api.getCs2ssTacticalMatch(csgo, matchId)
@@ -256,7 +258,7 @@ export default function TacticalBoard({ csgo, onBack }: Props) {
   }, [maps, aggMap]);
 
   useEffect(() => {
-    if (mode !== "aggregate" || !aggMap) return;
+    if (!csgo || mode !== "aggregate" || !aggMap) return;
     let cancelled = false;
     setAggLoading(true);
     api.getCs2ssTacticalAggregate(csgo, aggMap, matchLimit)

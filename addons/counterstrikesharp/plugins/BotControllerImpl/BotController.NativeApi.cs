@@ -1,14 +1,19 @@
-// P/Invoke wrapper for BotController.dll (ABI 14). Check IsCompatible() before use.
-// Main-thread only.
+// Native bridge for managed providers.
+// Engine calls: main thread. Stopped-buffer copies and loads: worker-safe.
 
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace BotControllerApi
 {
-    // Thin static binding over the native exports. No orchestration here.
+    // Native export bindings.
     public static class BotController
     {
-        private const int ExpectedAbiVersion = 14;
+        static BotController() => NativeLibrary.SetDllImportResolver(typeof(BotController).Assembly,
+            (name, _, _) => name == "BotController"
+                ? NativeBridge.Handle ?? throw new DllNotFoundException("BotController not bound.")
+                : 0);
 
         // Sentinel weapon def meaning "any knife"
         public const int KnifeDef = 9001;
@@ -25,8 +30,45 @@ namespace BotControllerApi
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
         private static extern int BotController_IsLocked(int slot, int kind);
 
+        // Button injection export.
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
-        private static extern int BotController_GetVersion();
+        private static extern long BotController_InjectUsercmd(
+            int slot, ulong buttonMask, int durationMs);
+
+        // Persistent movement export.
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern long BotController_StartUsercmdMovement(
+            int slot, float forwardMove, float leftMove);
+
+        // Movement update export.
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_UpdateUsercmdMovement(
+            int slot, long movementId, float forwardMove, float leftMove);
+
+        // Movement cancellation export.
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_CancelUsercmdMovement(
+            int slot, long movementId);
+
+        // Button-injection cancellation export.
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_CancelUsercmdInjection(
+            int slot, long injectionId);
+
+        // Timed suppression export.
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_SuppressUsercmd(
+            int slot, ulong buttonMask, int durationMs);
+
+        // Persistent suppression export.
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern long BotController_StartUsercmdSuppression(
+            int slot, ulong buttonMask);
+
+        // Suppression cancellation export.
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_CancelUsercmdSuppression(
+            int slot, long suppressionId);
 
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
         private static extern int BotController_StartRecord(int slot);
@@ -41,17 +83,51 @@ namespace BotControllerApi
         private static extern int BotController_GetRecordedSubtickCount(int slot);
 
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_GetRecordedCommandCount(int slot);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_GetRecordedInputHistorySize(int slot);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_CopyRecordedInputHistoryRange(
+            int slot, int start, [Out] byte[] history, int maxBytes);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
         private static extern int BotController_CopyRecordedTicks(
             int slot, [Out] ReplayTick[] ticks, int maxTicks);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_CopyRecordedTicksRange(
+            int slot, int start, [Out] ReplayTick[] ticks, int maxTicks);
 
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
         private static extern int BotController_CopyRecordedSubticks(
             int slot, [Out] SubtickMove[] subs, int maxSubticks);
 
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_CopyRecordedSubticksRange(
+            int slot, int start, [Out] SubtickMove[] subs, int maxSubticks);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_CopyRecordedCommands(
+            int slot, [Out] ReplayCommandFrame[] commands, int maxCommands);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_CopyRecordedCommandsRange(
+            int slot, int start, [Out] ReplayCommandFrame[] commands, int maxCommands);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
         private static extern int BotController_LoadReplay(
             int slot, [In] ReplayTick[] ticks, int tickCount,
-            [In] SubtickMove[] subs, int subCount);
+            [In] SubtickMove[] subs, int subCount,
+            [In] ReplayCommandFrame[] commands, int commandCount, ulong pawnGeneration);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_LoadReplayWithInputHistory(
+            int slot, [In] ReplayTick[] ticks, int tickCount,
+            [In] SubtickMove[] subs, int subCount,
+            [In] ReplayCommandFrame[] commands, int commandCount,
+            [In] byte[] inputHistory, int inputHistorySize, ulong pawnGeneration);
 
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
         private static extern int BotController_TransferRecordingToReplay(int srcSlot, int dstSlot);
@@ -61,6 +137,18 @@ namespace BotControllerApi
 
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
         private static extern int BotController_SetReplayPawn(int slot, ulong pawnPtr);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern ulong BotController_GetPawnGeneration(int slot);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void BotController_RefreshPawns();
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void BotController_ResetPawns();
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void BotController_ResetPawn(int slot);
 
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
         private static extern int BotController_StopReplay(int slot);
@@ -84,7 +172,17 @@ namespace BotControllerApi
         private static extern int BotController_GetProfile(int slot, out BotProfileData profile);
 
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_GetProfileName(int slot, [Out] byte[] buffer, int capacity);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_SetBotProfileSized(int slot, in BotProfilePatch patch, int patchSize);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
         private static extern int BotController_SetBuyPlan(int slot,
+            [MarshalAs(UnmanagedType.LPStr)] string aliases);
+
+        [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
+        private static extern int BotController_SetRoundBuyPlan(int slot, uint pawnHandle,
             [MarshalAs(UnmanagedType.LPStr)] string aliases);
 
         [DllImport("BotController", CallingConvention = CallingConvention.Cdecl)]
@@ -123,15 +221,49 @@ namespace BotControllerApi
             int tick,
             int audibleMask);
 
-        // Native ABI must match what this wrapper expects.
-        public static bool IsCompatible() => BotController_GetVersion() == ExpectedAbiVersion;
+        // Starts button injection; returns a token.
+        public static long InjectUsercmd(int slot, ulong buttonMask, int durationMs = 0)
+            => BotController_InjectUsercmd(slot, buttonMask, durationMs);
 
-        // Native C-ABI version the loaded DLL reports.
-        public static int AbiVersion => BotController_GetVersion();
+        // Cancels a button-injection token.
+        public static bool CancelUsercmdInjection(int slot, long injectionId)
+            => BotController_CancelUsercmdInjection(slot, injectionId) == 0;
+
+        // Starts persistent movement; returns a token.
+        public static long StartUsercmdMovement(
+            int slot,
+            float forwardMove,
+            float leftMove)
+            => BotController_StartUsercmdMovement(slot, forwardMove, leftMove);
+
+        // Updates a movement token.
+        public static bool UpdateUsercmdMovement(
+            int slot,
+            long movementId,
+            float forwardMove,
+            float leftMove)
+            => BotController_UpdateUsercmdMovement(
+                slot, movementId, forwardMove, leftMove) == 0;
+
+        // Cancels a movement token.
+        public static bool CancelUsercmdMovement(int slot, long movementId)
+            => BotController_CancelUsercmdMovement(slot, movementId) == 0;
+
+        // Suppresses buttons for a fixed duration.
+        public static bool SuppressUsercmd(int slot, ulong buttonMask, int durationMs)
+            => BotController_SuppressUsercmd(slot, buttonMask, durationMs) == 0;
+
+        // Starts persistent suppression; returns a token.
+        public static long StartUsercmdSuppression(int slot, ulong buttonMask)
+            => BotController_StartUsercmdSuppression(slot, buttonMask);
+
+        // Cancels a suppression token.
+        public static bool CancelUsercmdSuppression(int slot, long suppressionId)
+            => BotController_CancelUsercmdSuppression(slot, suppressionId) == 0;
 
         // ---- locks ----
 
-        // All / Aim / Jump
+        // All / Aim
         public static bool Lock(int slot, LockKind kind)
             => BotController_Lock(slot, (int)kind, 0) == 0;
 
@@ -145,11 +277,11 @@ namespace BotControllerApi
         public static bool UnlockAll(LockKind kind)
             => BotController_UnlockAll((int)kind) == 0;
 
-        // For All/Aim/Jump returns true if locked; for Weapon use GetWeaponLock.
+        // Queries All/Aim locks; weapon locks use GetWeaponLock.
         public static bool IsLocked(int slot, LockKind kind)
             => BotController_IsLocked(slot, (int)kind) != 0;
 
-        // Weapon-only query: returns the locked weapon slot, or None.
+        // Locked weapon slot, or None.
         public static LockTarget GetWeaponLock(int slot)
             => (LockTarget)BotController_IsLocked(slot, (int)LockKind.Weapon);
 
@@ -161,15 +293,55 @@ namespace BotControllerApi
 
         public static int RecordedTickCount(int slot) => BotController_GetRecordedTickCount(slot);
 
-        // Pull a slot's recorded ticks + subticks out of native memory.
+        // Copies a bounded recorded tick range.
+        public static int CopyRecordedTicksRange(int slot, int start, ReplayTick[] ticks)
+            => CopyRecordedTicksRange(slot, start, ticks, ticks.Length);
+
+        internal static int CopyRecordedTicksRange(int slot, int start, ReplayTick[] ticks, int count)
+            => BotController_CopyRecordedTicksRange(slot, start, ticks, count);
+
+        // Copies a bounded recorded subtick range.
+        public static int CopyRecordedSubticksRange(int slot, int start, SubtickMove[] subs)
+            => CopyRecordedSubticksRange(slot, start, subs, subs.Length);
+
+        internal static int CopyRecordedSubticksRange(int slot, int start, SubtickMove[] subs, int count)
+            => BotController_CopyRecordedSubticksRange(slot, start, subs, count);
+
+        // Copies a bounded recorded command range.
+        public static int CopyRecordedCommandsRange(int slot, int start, ReplayCommandFrame[] commands)
+            => CopyRecordedCommandsRange(slot, start, commands, commands.Length);
+
+        internal static int CopyRecordedCommandsRange(int slot, int start, ReplayCommandFrame[] commands, int count)
+            => BotController_CopyRecordedCommandsRange(slot, start, commands, count);
+
+        // Recorded subtick count.
+        public static int RecordedSubtickCount(int slot) => BotController_GetRecordedSubtickCount(slot);
+
+        // Recorded command count.
+        public static int RecordedCommandCount(int slot) => BotController_GetRecordedCommandCount(slot);
+
+        // Copies recorded input history.
+        public static byte[] GetRecordedInputHistory(int slot)
+        {
+            int size = BotController_GetRecordedInputHistorySize(slot);
+            if (size < 0) throw new InvalidOperationException("Recording history is unavailable.");
+            var history = new byte[size];
+            if (size > 0 && BotController_CopyRecordedInputHistoryRange(slot, 0, history, size) != size)
+                throw new InvalidOperationException("Recording history changed during copy.");
+            return history;
+        }
+
+        // Copies recorded ticks and subticks.
         public static (ReplayTick[] ticks, SubtickMove[] subs) GetRecordedMotion(int slot)
         {
             int nt = BotController_GetRecordedTickCount(slot);
-            if (nt <= 0) return (Array.Empty<ReplayTick>(), Array.Empty<SubtickMove>());
+            if (nt <= 0)
+                return (Array.Empty<ReplayTick>(), Array.Empty<SubtickMove>());
 
             var ticks = new ReplayTick[nt];
             int gotT = BotController_CopyRecordedTicks(slot, ticks, nt);
-            if (gotT <= 0) return (Array.Empty<ReplayTick>(), Array.Empty<SubtickMove>());
+            if (gotT <= 0)
+                return (Array.Empty<ReplayTick>(), Array.Empty<SubtickMove>());
             if (gotT != nt) Array.Resize(ref ticks, gotT);
 
             int ns = BotController_GetRecordedSubtickCount(slot);
@@ -183,30 +355,92 @@ namespace BotControllerApi
                 if (gotS <= 0) subs = Array.Empty<SubtickMove>();
                 else if (gotS != ns) Array.Resize(ref subs, gotS);
             }
+
             return (ticks, subs);
+        }
+
+        // Copies aligned tick, subtick, and command buffers.
+        public static (ReplayTick[] ticks, SubtickMove[] subs, ReplayCommandFrame[] commands)
+            GetRecordedMotionExtended(int slot)
+        {
+            var (ticks, subs) = GetRecordedMotion(slot);
+            if (ticks.Length == 0) return (ticks, subs, Array.Empty<ReplayCommandFrame>());
+
+            int nc = BotController_GetRecordedCommandCount(slot);
+            ReplayCommandFrame[] commands;
+            if (nc <= 0)
+                commands = Array.Empty<ReplayCommandFrame>();
+            else
+            {
+                commands = new ReplayCommandFrame[nc];
+                int gotC = BotController_CopyRecordedCommands(slot, commands, nc);
+                if (gotC <= 0) commands = Array.Empty<ReplayCommandFrame>();
+                else if (gotC != nc) Array.Resize(ref commands, gotC);
+            }
+            return (ticks, subs, commands);
         }
 
         // ---- replay ----
 
-        // Load ticks + subticks into a slot's replay buffer (native copies in).
-        public static bool LoadReplay(int slot, ReplayTick[] ticks, SubtickMove[] subs)
-            => ticks is { Length: > 0 }
-               && BotController_LoadReplay(slot, ticks, ticks.Length,
-                                       subs ?? Array.Empty<SubtickMove>(),
-                                       subs?.Length ?? 0) == 0;
+        // Loads command buffers.
+        public static bool LoadReplay(
+            int slot,
+            ReplayTick[] ticks,
+            SubtickMove[] subs,
+            ReplayCommandFrame[] commands)
+            => LoadReplay(slot, ticks, subs, commands, null, 0);
 
-        // Move a slot's just-recorded buffers straight into another slot's
-        // replay buffer, no managed round-trip.
+        // Loads aligned buffers with optional input history.
+        public static bool LoadReplay(
+            int slot,
+            ReplayTick[] ticks,
+            SubtickMove[] subs,
+            ReplayCommandFrame[] commands,
+            byte[]? inputHistory = null)
+            => LoadReplay(slot, ticks, subs, commands, inputHistory, 0);
+
+        // Rejects results from a previous pawn session.
+        internal static bool LoadReplay(
+            int slot,
+            ReplayTick[] ticks,
+            SubtickMove[] subs,
+            ReplayCommandFrame[] commands,
+            byte[]? inputHistory,
+            ulong pawnGeneration)
+        {
+            if (ticks is not { Length: > 0 }) return false;
+            subs ??= Array.Empty<SubtickMove>();
+            commands ??= Array.Empty<ReplayCommandFrame>();
+            if (inputHistory is not { Length: > 0 })
+                return BotController_LoadReplay(slot, ticks, ticks.Length, subs, subs.Length, commands, commands.Length, pawnGeneration) == 0;
+            return BotController_LoadReplayWithInputHistory(
+                slot, ticks, ticks.Length, subs, subs.Length, commands, commands.Length,
+                inputHistory, inputHistory.Length, pawnGeneration) == 0;
+        }
+
+        // Transfers recorded buffers directly between native slots.
         public static bool TransferRecordingToReplay(int srcSlot, int dstSlot)
             => BotController_TransferRecordingToReplay(srcSlot, dstSlot) == 0;
 
         public static bool StartReplay(int slot, bool loop = false)
             => BotController_StartReplay(slot, loop ? 1 : 0) == 0;
 
-        // Registers the current native pawn before replay starts.
+        // Registers the current native Pawn.
         public static bool SetReplayPawn(int slot, nint pawn)
             => pawn != 0 &&
                BotController_SetReplayPawn(slot, unchecked((ulong)pawn)) == 0;
+
+        // Registered Pawn session ID.
+        internal static ulong PawnGeneration(int slot) => BotController_GetPawnGeneration(slot);
+
+        // Invalidates changed and disconnected pawns.
+        internal static void RefreshPawns() => BotController_RefreshPawns();
+
+        // Ends pawn sessions on map changes or provider unload.
+        internal static void ResetPawns() => BotController_ResetPawns();
+
+        // Ends a disconnected player's session.
+        internal static void ResetPawn(int slot) => BotController_ResetPawn(slot);
 
         public static bool StopReplay(int slot) => BotController_StopReplay(slot) == 0;
 
@@ -216,26 +450,52 @@ namespace BotControllerApi
 
         public static bool IsReplaying(int slot) => BotController_GetReplayCursor(slot) >= 0;
 
-        // The tick currently being replayed on this slot, for driving weapon/fire
-        // C#-side. Returns false if the slot isn't replaying.
+        // Last completed frame or initial frame 0; false when inactive.
         public static bool TryGetReplayTick(int slot, out ReplayTick tick)
             => BotController_GetReplayTick(slot, out tick) == 0;
 
-        // Switch a bot to the weapon with this def index.
+        // Switches a Bot/player weapon; API name retained.
         public static bool SwitchBotWeapon(int slot, int defIndex)
             => BotController_SwitchBotWeapon(slot, defIndex) == 0;
 
-        // Def index of the bot's current active weapon, same normalization as the
-        // recorded WeaponDefIndex. <0 if unresolved.
+        // Bot/player weapon definition; negative if unresolved.
         public static int BotActiveWeaponDef(int slot)
             => BotController_GetBotActiveWeaponDef(slot);
 
         // ---- profile ----
 
-        // Read the BotProfile of the bot on this slot. Returns false if the slot
-        // has no live bot (it must have ticked at least once) or null profile.
+        // Reads the current Bot profile; false if unavailable.
         public static bool GetBotProfile(int slot, out BotProfileData profile)
             => BotController_GetProfile(slot, out profile) == 0;
+
+        public static bool GetBotProfileName(int slot, out string name)
+        {
+            name = string.Empty;
+            try
+            {
+                byte[] buffer = new byte[256];
+                int length = BotController_GetProfileName(slot, buffer, buffer.Length);
+                if (length <= 0) return false;
+                name = Encoding.UTF8.GetString(buffer, 0, length);
+                return true;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        public static bool SetBotProfile(int slot, in BotProfilePatch patch)
+        {
+            try
+            {
+                return BotController_SetBotProfileSized(slot, in patch, Unsafe.SizeOf<BotProfilePatch>()) == 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return false;
+            }
+        }
 
         // ---- buy plans ----
 
@@ -243,99 +503,33 @@ namespace BotControllerApi
         public static bool SetBuyPlan(int slot, string aliases)
             => BotController_SetBuyPlan(slot, aliases ?? "") == 0;
 
+        public static bool SetRoundBuyPlan(int slot, uint pawnHandle, string aliases)
+            => BotController_SetRoundBuyPlan(slot, pawnHandle, aliases) == 0;
+
         // Force a bot to buy nothing each round.
         public static bool SetBuySkip(int slot)
             => BotController_SetBuySkip(slot) == 0;
 
-        // Remove a bot's buy plan (back to vanilla AI buying).
+        // Clears the plan and restores native buying.
         public static bool ClearBuyPlan(int slot)
             => BotController_ClearBuyPlan(slot) == 0;
 
         public static bool ClearAllBuyPlans()
             => BotController_ClearAllBuyPlans() == 0;
 
-        // Plan item count: -1 none, 0 skip/empty, >0 alias count.
+        // Buy count: -1 no plan, 0 skip/empty, >0 alias count.
         public static int BuyPlanItemCount(int slot)
             => BotController_GetBuyPlanItemCount(slot);
 
-        // ---- usercmd injection ----
-        // The ABI 14 native payload already exports BotController_InjectUsercmd
-        // and BotController_CancelUsercmdInjection, but has no suppression
-        // export. Probe every entry point at runtime so a native plugin without
-        // a given export degrades to "unsupported" (token 0 / false) instead of
-        // throwing at the first P/Invoke.
-
-        private static nint _usercmdInjectPtr;
-        private static nint _usercmdCancelInjectionPtr;
-        private static bool _usercmdProbed;
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate long InjectUsercmdDelegate(int slot, ulong buttonMask, int durationMs);
-
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate int CancelUsercmdInjectionDelegate(int slot, long injectionId);
-
-        private static void ProbeUsercmdExports()
-        {
-            if (_usercmdProbed) return;
-            _usercmdProbed = true;
-            try
-            {
-                if (!NativeLibrary.TryLoad("BotController", out var handle)) return;
-                NativeLibrary.TryGetExport(handle, "BotController_InjectUsercmd", out _usercmdInjectPtr);
-                NativeLibrary.TryGetExport(handle, "BotController_CancelUsercmdInjection", out _usercmdCancelInjectionPtr);
-            }
-            catch
-            {
-                _usercmdInjectPtr = nint.Zero;
-                _usercmdCancelInjectionPtr = nint.Zero;
-            }
-        }
-
-        // True when the loaded native plugin exposes usercmd injection.
-        public static bool SupportsUsercmd
-        {
-            get
-            {
-                ProbeUsercmdExports();
-                return _usercmdInjectPtr != nint.Zero;
-            }
-        }
-
-        // Creates a cancellable usercmd injection; returns 0 when unsupported.
-        public static long InjectUsercmd(int slot, ulong buttonMask, int durationMs)
-        {
-            ProbeUsercmdExports();
-            if (_usercmdInjectPtr == nint.Zero) return 0;
-            var fn = Marshal.GetDelegateForFunctionPointer<InjectUsercmdDelegate>(_usercmdInjectPtr);
-            return fn(slot, buttonMask, durationMs);
-        }
-
-        // Cancels one usercmd injection by its token.
-        public static bool CancelUsercmdInjection(int slot, long injectionId)
-        {
-            ProbeUsercmdExports();
-            if (_usercmdCancelInjectionPtr == nint.Zero) return false;
-            var fn = Marshal.GetDelegateForFunctionPointer<CancelUsercmdInjectionDelegate>(_usercmdCancelInjectionPtr);
-            return fn(slot, injectionId) == 0;
-        }
-
-        // Persistent usercmd suppression is not exported by the ABI 14 payload;
-        // callers treat token 0 as "feature unavailable" and skip it.
-        public static long StartUsercmdSuppression(int slot, ulong buttonMask) => 0;
-
-        // No suppression token can exist while StartUsercmdSuppression returns 0.
-        public static bool CancelUsercmdSuppression(int slot, long suppressionId) => false;
-
         // ---- voice ----
 
-        // Returns true when the native plugin can send voice net messages.
+        // Checks voice availability.
         public static bool CanSendVoice() => BotController_CanSendVoice() != 0;
 
-        // Returns 0 when voice sending is ready, otherwise a negative setup code.
+        // Returns 0 when ready; negative values report setup errors.
         public static int GetVoiceStatus() => BotController_GetVoiceStatus();
 
-        // Sends one encoded Opus voice frame to a recipient player slot.
+        // Sends an Opus frame to the recipient slot.
         public static int SendVoiceFrame(
             int recipientSlot,
             int senderClient,

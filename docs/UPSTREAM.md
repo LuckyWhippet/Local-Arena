@@ -3,31 +3,35 @@
 ## Base
 
 - Project: `ed0ard/CS2-Bot-Improver`
-- Packaged runtime base: `v1.4.1`
-- Synced upstream source version: `1.4.2`
-- Synced upstream commit: `43c455c6f85bbb6ffe80f137a5e911cfe0c903f2`
-- Plus release line: `1.4.2.1`
+- Packaged runtime base: `v1.4.10`
+- Synced upstream source version: `1.4.10`
+- Synced upstream commit: `bbbad35fb7e86988aee11149ed749dc47ce3ebaa`
+- Vendored snapshot tag: `vendor-sync-2026-11-28`
+- Plus release line: `1.8.0`
 
-The repository stores source and configuration deltas. Upstream has marked its Panel and source tree as 1.4.2 but has
-not published a v1.4.2 release archive. The Windows package script therefore obtains the last official v1.4.1 layout,
-then overlays the synced 1.4.2 sources, BotHider v0.3.0 data, pinned engine-compatible runtimes, and current Plus builds
-instead of committing generated or third-party binaries.
+The repository stores source and configuration deltas. Upstream publishes a full Windows archive per release,
+so the package script expands that archive for the runtime layout and overlays the vendored sources, the
+BotHider identity data, the pinned engine-compatible runtimes, and the current Plus builds instead of
+committing generated or third-party binaries.
 
 ## Pinned Runtime Inputs
 
 The machine-readable source of truth is `scripts/dependencies.json`.
 
-- `CS2BotImprover.zip` supplies the official Windows runtime layout.
+- `CS2BotImprover.zip` (upstream `v1.4.10`) supplies the official Windows runtime layout.
 - MetaMod 2.0.0-git1406 supplies the engine 26 loader.
-- CounterStrikeSharp v1.0.371 with its bundled .NET runtime replaces the stale v1.4.1 copy.
-- RayTrace v1.0.16 supplies both the native module and CounterStrikeSharp API/implementation.
-- `BotHider-windows-0.3.0.zip` supplies the native BotHider module.
-- BotAI includes the tested Windows signature refresh from upstream PR #75 (`3db93ba`).
-- BotAI, BotAimImprover, BotBuy, and NadeSystem are rebuilt from the pinned source tree so post-v1.4.1 fixes are not
-  replaced by older release DLLs.
-- BotAimImprover and NadeSystem receive `RayTraceApi.dll` from the verified v1.0.16 archive through an explicit
-  MSBuild property; clean builds do not depend on an ignored `libs` file left on the developer machine.
-- Plus-built `BotHiderImpl`, `BotHiderApi`, and `PlayerKnifeCustomizer` assemblies overlay their upstream locations.
+- CounterStrikeSharp v1.0.381 with its bundled .NET runtime replaces the stale upstream copy.
+- RayTrace v1.0.16 supplies both the native module and the CounterStrikeSharp API/implementation.
+- BotHider `v0.7.2`, BotController `v0.9.2`, and BotVision `v0.4.0` supply the native modules;
+  the BotHider archive also carries the C# side, which the fork rebuilds from its pinned commit.
+- BotAI reads its signatures and offsets from `gamedata.json` since upstream `v1.4.10`; the file ships
+  next to the plugin DLL.
+- BotAI, BotAimImprover, BotBuy, BotRandomizer, BotState, and NadeSystem are rebuilt from the pinned source tree
+  so release DLLs never replace post-release fixes.
+- BotAimImprover and NadeSystem receive `RayTraceApi.dll` from the verified v1.0.16 archive through an
+  explicit MSBuild property; clean builds do not depend on an ignored `libs` file left on the developer machine.
+- Plus-built `BotHiderImpl`, `BotHiderApi`, `BotControllerImpl`, and `BotControllerApi` assemblies overlay
+  their upstream locations.
 - The Plus Panel replaces the upstream Panel executable while retaining the same standalone workflow.
 
 Every downloaded archive and each critical runtime DLL is SHA-256 verified before packaging.

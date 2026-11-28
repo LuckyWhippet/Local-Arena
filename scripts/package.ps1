@@ -393,10 +393,20 @@ if (Test-Path -LiteralPath $nestedShared) {
     Remove-Item -LiteralPath $nestedShared -Recurse -Force
 }
 
-$nativeDll = Join-Path $payload "addons\BotHider\bin\win64\BotHider.dll"
-$nativeHash = (Get-FileHash -LiteralPath $nativeDll -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($nativeHash -ne $manifest.botHider.windowsDllSha256.ToLowerInvariant()) {
-    throw "Unexpected BotHider.dll SHA-256: $nativeHash"
+$nativeChecks = @(
+    @{ Relative = "addons\BotHider\bin\win64\BotHider.dll"; Expected = $manifest.botHider.windowsDllSha256 },
+    @{ Relative = "addons\BotController\bin\win64\BotController.dll"; Expected = $manifest.botController.windowsDllSha256 },
+    @{ Relative = "addons\BotVision\bin\win64\BotVision.dll"; Expected = $manifest.botVision.windowsDllSha256 }
+)
+foreach ($native in $nativeChecks) {
+    $nativePath = Join-Path $payload $native.Relative
+    if (-not (Test-Path -LiteralPath $nativePath)) {
+        throw "Expected native module missing from the payload: $($native.Relative)"
+    }
+    $nativeHash = (Get-FileHash -LiteralPath $nativePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($nativeHash -ne $native.Expected.ToLowerInvariant()) {
+        throw "Unexpected SHA-256 for $($native.Relative): $nativeHash"
+    }
 }
 
 $panelExe = Join-Path $repo "Panel\src-tauri\target\release\cs2-bot-improver-plus-panel.exe"

@@ -1,21 +1,16 @@
 using BotHiderApi;
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
-using CounterStrikeSharp.API.Core.Attributes.Registration;
 using CounterStrikeSharp.API.Core.Capabilities;
-using CounterStrikeSharp.API.Modules.Admin;
-using CounterStrikeSharp.API.Modules.Commands;
 using CounterStrikeSharp.API.Modules.Memory;
-using CounterStrikeSharp.API.Modules.Timers;
-using CounterStrikeSharp.API.Modules.Utils;
 using HarmonyLib;
 
 namespace BotHiderImpl;
 
-public class BotHiderImplPlugin : BasePlugin
+public partial class BotHiderImplPlugin : BasePlugin
 {
     public override string ModuleName => "BotHiderImpl";
-    public override string ModuleVersion => "0.3.3";
+    public override string ModuleVersion => PluginBuildInfo.DisplayVersion;
     public override string ModuleAuthor => "XBribo";
     public override string ModuleDescription =>
         "BotHider CSS Plugin";
@@ -23,290 +18,323 @@ public class BotHiderImplPlugin : BasePlugin
     public static PluginCapability<IBotHiderApi> Capability { get; } =
         new("bothider:api");
 
-    private SharedMemoryClient? _client;
-    private IBotHiderApi? _api;
+    private delegate void IsBotPostfix(object __instance, ref bool __result);
+    private const string ModuleInterface = "BotHider_ModuleHandle001";
+
+    private BridgeClient? _client;
     private readonly string[] _appliedCrosshair = new string[64];
     private readonly uint[] _appliedScoreboardFlair = new uint[64];
     private readonly ulong[] _observedIncarnations = new ulong[64];
-    private CounterStrikeSharp.API.Modules.Timers.Timer? _fastApplyTimer;
-    private int _fastApplyRemaining;
-    private bool _botInfoNameSourceQueued;
+    private readonly bool[] _pendingName = new bool[64];
+    private readonly bool[] _pendingSid = new bool[64];
+    private readonly bool[] _pendingScoreboardFlair = new bool[64];
+    private readonly ClanTagPresenter _clanTags = new();
     private Harmony? _harmony;
+    private int _presentationGeneration;
+    private double _nextPresentationUpdate;
 
     public override void Load(bool hotReload)
     {
-        // Inject the visible-write actions so SetPersonaName / SetBotSteamId
-        // also update the scoreboard
-        _client = new SharedMemoryClient(
+        const string unavailable = ModuleInterface + " unavailable; check the Metamod package.";
+        if (TryStart(hotReload)) return;
+        if (hotReload) throw new InvalidOperationException(unavailable);
+
+        string? failure = null;
+        Listeners.OnMetamodAllPluginsLoaded retry = () =>
+        {
+            if (_client != null || failure != null) return;
+            try
+            {
+                if (!TryStart(false)) failure = unavailable;
+            }
+            catch (Exception ex) { failure = ex.Message; }
+        };
+        RegisterListener(retry);
+        Server.NextWorldUpdate(() =>
+        {
+            if (!Listeners.ContainsKey(retry)) return; // Unloaded before the callback.
+            RemoveListener(retry);
+            retry(); // Also handles manual loads after the Metamod event.
+            if (failure != null) TerminateSelf(failure);
+        });
+    }
+
+    private bool TryStart(bool hotReload)
+    {
+        if (Utilities.MetaFactory(ModuleInterface) is not { } module) return false;
+        Server.PrintToConsole($"[BotHider] {ModuleVersion}");
+        LoadCommandPermissions();
+        // Bind scoreboard updates.
+        _client = new BridgeClient(module,
+            Path.Combine(Server.GameDirectory, "csgo", "addons", "avatars"),
             ApplyVisibleName,
             ApplyVisibleSid,
             ApplyVisibleScoreboardFlair,
             ApplyVisibleCrosshair);
-        _api = new BotHiderCapabilityApi(_client);
-        _client.TryConnect();
-        EnsureBotInfoNameSource();
-        Capabilities.RegisterPluginCapability(Capability, () => _api);
+        try
+        {
+            BotHiderProvider.Attach(_client, supplier => Capabilities.RegisterPluginCapability(Capability, supplier),
+                static player => ((CCSPlayerController)player).Slot);
+            _harmony = new Harmony("net.linyz.bothider.isbot");
+            _harmony.Patch(AccessTools.PropertyGetter(typeof(CCSPlayerController), nameof(CCSPlayerController.IsBot)),
+                postfix: new HarmonyMethod(((IsBotPostfix)BotHiderProvider.ApplyIsBot).Method));
 
-        // IsBot override
-        IsBotPatch.Api = _client;
-        _harmony = new Harmony("net.linyz.bothider.isbot");
-        _harmony.PatchAll(typeof(BotHiderImplPlugin).Assembly);
-
-        RegisterListener<Listeners.OnMapStart>(OnMapStart);
-        RegisterListener<Listeners.OnMapEnd>(OnMapEnd);
-        RegisterListener<Listeners.OnClientDisconnect>(OnClientDisconnect);
-        AddTimer(2.0f, ApplyManagedSlots, TimerFlags.REPEAT);
-        StartFastApplyWindow();
+            RegisterListener<Listeners.OnMapStart>(OnMapStart);
+            RegisterListener<Listeners.OnMapEnd>(OnMapEnd);
+            RegisterListener<Listeners.OnClientDisconnect>(OnClientDisconnect);
+            RegisterListener<Listeners.OnTick>(OnTick);
+            ApplyManagedSlots();
+            // Register events after initialization succeeds.
+            RegisterEventHandler<EventRoundStart>(OnRoundStart);
+            RegisterEventHandler<EventPlayerConnectFull>(OnPlayerConnectFull);
+            RegisterEventHandler<EventPlayerSpawn>(OnPlayerSpawn);
+            RegisterEventHandler<EventPlayerDeath>(OnPlayerDeath);
+            return true;
+        }
+        catch
+        {
+            Unload(hotReload);
+            throw;
+        }
     }
 
     public override void Unload(bool hotReload)
     {
-        // Undo the patch first
-        _harmony?.UnpatchAll(_harmony.Id);
-        _harmony = null;
-        IsBotPatch.Api = null;
-        _api = null;
-        _fastApplyTimer?.Kill();
-        _fastApplyTimer = null;
-        _client?.Dispose();
+        try
+        {
+            ResetAppliedState();
+            _harmony?.UnpatchAll(_harmony.Id);
+        }
+        finally
+        {
+            _harmony = null;
+            BotHiderProvider.Detach(_client);
+            _client?.Dispose();
+            _client = null;
+        }
     }
 
+    // Reset presentation on map start.
     private void OnMapStart(string mapName)
     {
         ResetAppliedState();
-        StartFastApplyWindow();
+        ApplyManagedSlots();
     }
 
-    private void OnMapEnd() => ResetAppliedState();
-
-    private void OnClientDisconnect(int slot) => ResetAppliedSlot(slot, 0UL);
-
-    // Match end
-    [GameEventHandler]
-    public HookResult OnWinPanelMatch(EventCsWinPanelMatch @event, GameEventInfo info)
+    // Clear presentation on map end.
+    private void OnMapEnd()
     {
-        return HookResult.Continue;
+        ResetAppliedState();
     }
 
-    // Round start — respawn managed bots that ended the prior round dead.
-    [GameEventHandler]
+    // Clear the disconnected slot's presentation.
+    private void OnClientDisconnect(int slot)
+    {
+        ResetAppliedSlot(slot, 0UL);
+    }
+
+    private void OnTick()
+    {
+        _client?.FinishAvatarReads(Server.PrintToConsole);
+        if (Server.TickedTime >= _nextPresentationUpdate) ApplyManagedSlots();
+    }
+
+    // Reapply bot presentation at round start.
     public HookResult OnRoundStart(EventRoundStart @event, GameEventInfo info)
     {
-        StartFastApplyWindow();
-        AddTimer(0.3f, RespawnDeadManagedBots);
+        ApplyManagedSlots();
         return HookResult.Continue;
     }
 
-    // Player connect full — start early retries while controllers settle
-    [GameEventHandler]
+    // Apply presentation on full connect.
     public HookResult OnPlayerConnectFull(EventPlayerConnectFull @event, GameEventInfo info)
     {
-        StartFastApplyWindow();
+        var player = @event.Userid;
+        if (player != null && player.IsValid) ApplyManagedSlot(player.Slot);
         return HookResult.Continue;
     }
 
-    // Player spawn — retry visible fields during freeze time
-    [GameEventHandler]
+    // Restores presentation after spawn.
     public HookResult OnPlayerSpawn(EventPlayerSpawn @event, GameEventInfo info)
     {
-        StartFastApplyWindow();
+        var player = @event.Userid;
+        if (player != null && player.IsValid) ApplyManagedSlot(player.Slot);
         return HookResult.Continue;
     }
 
-    [GameEventHandler]
+    // Reapply presentation after death.
     public HookResult OnPlayerDeath(EventPlayerDeath @event, GameEventInfo info)
     {
-        StartFastApplyWindow();
+        var player = @event.Userid;
+        if (player != null && player.IsValid) ApplyManagedSlot(player.Slot);
         return HookResult.Continue;
     }
 
-    // Respawn any managed bot that is not alive
-    private void RespawnDeadManagedBots()
+    // Bind queued writes to the bot's lifetime.
+    private void QueueVisibleWrite(int slot, ulong incarnation, string field,
+                                   Action<CCSPlayerController, BridgeClient.SlotSnapshot> write)
     {
-        if (_client == null) return;
-
-        // Current team headcount across everyone, for balancing unassigned bots
-        int tCount = 0, ctCount = 0;
-        foreach (var pl in Utilities.GetPlayers())
+        var client = _client;
+        int generation = Volatile.Read(ref _presentationGeneration);
+        if (client == null || incarnation == 0) return;
+        Server.NextFrame(() =>
         {
-            if (pl == null || !pl.IsValid) continue;
-            if (pl.Team == CsTeam.Terrorist) ++tCount;
-            else if (pl.Team == CsTeam.CounterTerrorist) ++ctCount;
-        }
-
-        foreach (int slot in _client.GetManagedSlots())
-        {
-            var player = Utilities.GetPlayerFromSlot(slot);
-            if (player == null || !player.IsValid || player.PawnIsAlive) continue;
-
-            // Dead but unassigned (team=None/Spectator): give it the smaller team first
-            if (player.Team != CsTeam.Terrorist && player.Team != CsTeam.CounterTerrorist)
-            {
-                CsTeam target = (tCount <= ctCount) ? CsTeam.Terrorist : CsTeam.CounterTerrorist;
-                try
-                {
-                    player.SwitchTeam(target);
-                    if (target == CsTeam.Terrorist) ++tCount; else ++ctCount;
-                }
-                catch (Exception e)
-                {
-                    Server.PrintToConsole($"[BotHider] SwitchTeam failed slot={slot}: {e.Message}");
-                    continue;
-                }
-            }
-
             try
             {
-                player.Respawn();
+                if (!ReferenceEquals(_client, client) || Volatile.Read(ref _presentationGeneration) != generation ||
+                    !client.ReadSlot(slot, out var snapshot) || snapshot.Managed == 0 || snapshot.Incarnation != incarnation) return;
+                if (_observedIncarnations[slot] != incarnation)
+                    ResetAppliedSlot(slot, incarnation);
+                var player = Utilities.GetPlayerFromSlot(slot);
+                if (player == null || !player.IsValid) return;
+                write(player, snapshot);
             }
             catch (Exception e)
             {
-                Server.PrintToConsole($"[BotHider] respawn failed slot={slot}: {e.Message}");
-            }
-        }
-    }
-
-    // Set CCSPlayerController.m_iszPlayerName
-    private static void ApplyVisibleName(int slot, string name)
-    {
-        Server.NextFrame(() =>
-        {
-            var player = Utilities.GetPlayerFromSlot(slot);
-            if (player == null || !player.IsValid) return;
-            player.PlayerName = name;
-            Utilities.SetStateChanged(player, "CBasePlayerController", "m_iszPlayerName");
-        });
-    }
-
-    // Write CBasePlayerController.m_steamID
-    private static void ApplyVisibleSid(int slot, ulong sid)
-    {
-        Server.NextFrame(() =>
-        {
-            var player = Utilities.GetPlayerFromSlot(slot);
-            if (player == null || !player.IsValid) return;
-            try
-            {
-                Schema.SetSchemaValue(player.Handle, "CBasePlayerController", "m_steamID", sid);
-                Utilities.SetStateChanged(player, "CBasePlayerController", "m_steamID");
-            }
-            catch (Exception e)
-            {
-                Server.PrintToConsole($"[BotHider] m_steamID write failed slot={slot}: {e.Message}");
+                Server.PrintToConsole($"[BotHider] {field} write failed slot={slot}: {e.Message}");
             }
         });
     }
 
-    // Write CCSPlayerController.m_szCrosshairCodes
-    private static void ApplyVisibleCrosshair(int slot, string code)
+    // Queues the visible name.
+    private void ApplyVisibleName(int slot, string name, ulong incarnation)
+        => QueueVisibleWrite(slot, incarnation, "name", (player, _) => WriteVisibleName(slot, player, name));
+
+    // Read SteamID after lifetime validation.
+    private void ApplyVisibleSid(int slot, ulong incarnation)
     {
-        Server.NextFrame(() =>
+        QueueVisibleWrite(slot, incarnation, "SteamID", (player, snapshot) =>
         {
-            var player = Utilities.GetPlayerFromSlot(slot);
-            if (player == null || !player.IsValid) return;
-            try
-            {
-                player.CrosshairCodes = code;
-                Utilities.SetStateChanged(player, "CCSPlayerController", "m_szCrosshairCodes");
-            }
-            catch (Exception e)
-            {
-                Server.PrintToConsole($"[BotHider] crosshair write failed slot={slot}: {e.Message}");
-            }
+            ulong sid = snapshot.SteamId;
+            if (_pendingSid[slot] || player.SteamID != sid) WriteVisibleSid(slot, player, sid);
         });
     }
 
-    // Write CCSPlayerController_InventoryServices.m_rank
-    private void ApplyVisibleScoreboardFlair(int slot, uint itemDefIndex)
+    // Queues the visible crosshair.
+    private void ApplyVisibleCrosshair(int slot, string code, ulong incarnation)
     {
-        Server.NextFrame(() =>
+        QueueVisibleWrite(slot, incarnation, "crosshair", (player, _) =>
         {
-            if (TryApplyScoreboardFlair(slot, itemDefIndex))
+            WriteVisibleCrosshair(player, code);
+            _appliedCrosshair[slot] = code;
+        });
+    }
+
+    // Queues the visible scoreboard flair.
+    private void ApplyVisibleScoreboardFlair(int slot, uint itemDefIndex, ulong incarnation)
+    {
+        QueueVisibleWrite(slot, incarnation, "scoreboard flair", (player, _) =>
+        {
+            if (TryApplyScoreboardFlair(slot, player, itemDefIndex))
                 _appliedScoreboardFlair[slot] = itemDefIndex;
         });
     }
 
-    // Opens a short high-frequency apply window for early-round fields
-    private void StartFastApplyWindow()
+    // Writes and publishes the name.
+    private void WriteVisibleName(int slot, CCSPlayerController player, string name)
     {
-        _fastApplyRemaining = Math.Max(_fastApplyRemaining, 80);
-        if (_fastApplyTimer != null) return;
-        _fastApplyTimer = AddTimer(0.25f, RunFastApplyTick, TimerFlags.REPEAT | TimerFlags.STOP_ON_MAPCHANGE);
+        _pendingName[slot] = true;
+        player.PlayerName = name;
+        Utilities.SetStateChanged(player, "CBasePlayerController", "m_iszPlayerName");
+        _pendingName[slot] = false;
     }
 
-    // Runs one early apply retry tick
-    private void RunFastApplyTick()
+    // Writes and publishes the SteamID.
+    private void WriteVisibleSid(int slot, CCSPlayerController player, ulong sid)
     {
-        ApplyManagedSlots();
-        _fastApplyRemaining--;
-        if (_fastApplyRemaining > 0) return;
-        _fastApplyTimer?.Kill();
-        _fastApplyTimer = null;
+        _pendingSid[slot] = true;
+        Schema.SetSchemaValue(player.Handle, "CBasePlayerController", "m_steamID", sid);
+        Utilities.SetStateChanged(player, "CBasePlayerController", "m_steamID");
+        _pendingSid[slot] = false;
     }
 
+    // Writes and publishes the crosshair.
+    private static void WriteVisibleCrosshair(CCSPlayerController player, string code)
+    {
+        player.CrosshairCodes = code;
+        Utilities.SetStateChanged(player, "CCSPlayerController", "m_szCrosshairCodes");
+    }
+
+    // Invalidate queued writes and clear caches.
     private void ResetAppliedState()
     {
+        Interlocked.Increment(ref _presentationGeneration);
         for (int slot = 0; slot < _observedIncarnations.Length; slot++)
             ResetAppliedSlot(slot, 0UL);
     }
 
+    // Reset presentation for a slot lifetime.
     private void ResetAppliedSlot(int slot, ulong incarnation)
     {
         if (slot < 0 || slot >= _observedIncarnations.Length) return;
+        try
+        {
+            _clanTags.Restore(slot);
+        }
+        catch (Exception e)
+        {
+            Server.PrintToConsole($"[BotHider] presentation reset failed slot={slot}: {e.Message}");
+        }
         _observedIncarnations[slot] = incarnation;
+        _pendingName[slot] = false;
+        _pendingSid[slot] = false;
+        _pendingScoreboardFlair[slot] = false;
         _appliedCrosshair[slot] = string.Empty;
         _appliedScoreboardFlair[slot] = 0U;
     }
 
-    // Timer body
+    // Reconcile slots and clear released state.
     private void ApplyManagedSlots()
     {
         if (_client == null) return;
-        EnsureBotInfoNameSource();
-        int[] managedSlots = _client.GetManagedSlots();
-        var managed = new bool[64];
-        foreach (int slot in managedSlots)
-            managed[slot] = true;
-        for (int slot = 0; slot < managed.Length; slot++)
-        {
-            if (managed[slot]) continue;
-            ResetAppliedSlot(slot, 0UL);
-        }
+        _nextPresentationUpdate = Server.TickedTime + 2.0;
+        for (int slot = 0; slot < _observedIncarnations.Length; slot++)
+            ApplyManagedSlot(slot);
+    }
 
-        foreach (int slot in managedSlots)
+    // Reconcile one managed bot.
+    private void ApplyManagedSlot(int slot)
+    {
+        var client = _client;
+        if (client == null || slot < 0 || slot >= _observedIncarnations.Length) return;
+        try
         {
-            ulong incarnation = _client.GetSlotIncarnation(slot);
+            if (!client.ReadSlot(slot, out var snapshot) || snapshot.Managed == 0)
+            {
+                ResetAppliedSlot(slot, 0UL);
+                return;
+            }
+
+            ulong incarnation = snapshot.Incarnation;
             if (_observedIncarnations[slot] != incarnation)
                 ResetAppliedSlot(slot, incarnation);
+            if (incarnation == 0) return;
 
             var player = Utilities.GetPlayerFromSlot(slot);
-            if (player == null || !player.IsValid) continue;
+            if (player == null || !player.IsValid) return;
 
-            ReconcileVisibleIdentity(_client, slot, player);
+            ReconcileVisibleIdentity(snapshot, slot, player);
 
-            int ping = _client.GetPing(slot);
+            int ping = snapshot.Ping;
             if (ping > 0)
             {
                 try
                 {
-                    // m_iPing not networked: write the field only, no SetStateChanged
                     Schema.SetSchemaValue(player.Handle, "CCSPlayerController", "m_iPing", ping);
                 }
                 catch (Exception e)
                 {
-                    Server.PrintToConsole($"[BotHider] m_iPing write failed slot={slot}: {e.Message}");
+                    Server.PrintToConsole($"[BotHider] ping write failed slot={slot}: {e.Message}");
                 }
             }
 
-            string cross = _client.GetCrosshairCode(slot);
+            string cross = snapshot.CrosshairCode;
             if (_appliedCrosshair[slot] != cross ||
                 !string.Equals(player.CrosshairCodes, cross, StringComparison.Ordinal))
             {
                 try
                 {
-                    // Publish the crosshair code through the controller network state.
-                    player.CrosshairCodes = cross;
-                    Utilities.SetStateChanged(player, "CCSPlayerController", "m_szCrosshairCodes");
+                    WriteVisibleCrosshair(player, cross);
                     _appliedCrosshair[slot] = cross;
                 }
                 catch (Exception e)
@@ -315,39 +343,48 @@ public class BotHiderImplPlugin : BasePlugin
                 }
             }
 
-            uint flair = _client.GetScoreboardFlair(slot);
-            if (_appliedScoreboardFlair[slot] != flair ||
+            uint flair = snapshot.ScoreboardFlair;
+            if (_pendingScoreboardFlair[slot] || _appliedScoreboardFlair[slot] != flair ||
                 !ScoreboardFlairMatches(player, flair))
             {
-                if (TryApplyScoreboardFlair(slot, flair))
+                if (TryApplyScoreboardFlair(slot, player, flair))
                     _appliedScoreboardFlair[slot] = flair;
             }
+
+            _clanTags.Apply(slot, player, snapshot.Clan);
+        }
+        catch (Exception e)
+        {
+            Server.PrintToConsole($"[BotHider] presentation update failed slot={slot}: {e.Message}");
         }
     }
 
-    private static void ReconcileVisibleIdentity(SharedMemoryClient client, int slot,
-                                                 CCSPlayerController player)
+    // Sync the controller's published name and SteamID.
+    private void ReconcileVisibleIdentity(BridgeClient.SlotSnapshot snapshot, int slot, CCSPlayerController player)
     {
-        string name = client.GetPersonaName(slot);
-        if (!string.Equals(player.PlayerName, name, StringComparison.Ordinal))
-        {
-            player.PlayerName = name;
-            Utilities.SetStateChanged(player, "CBasePlayerController", "m_iszPlayerName");
-        }
-
-        ulong steamId = client.GetBotSteamId(slot);
-        if (player.SteamID == steamId) return;
+        string name = snapshot.PersonaName;
         try
         {
-            Schema.SetSchemaValue(player.Handle, "CBasePlayerController", "m_steamID", steamId);
-            Utilities.SetStateChanged(player, "CBasePlayerController", "m_steamID");
+            if (_pendingName[slot] || !string.Equals(player.PlayerName, name, StringComparison.Ordinal))
+                WriteVisibleName(slot, player, name);
         }
-        catch (Exception error)
+        catch (Exception e)
         {
-            Server.PrintToConsole($"[BotHider] m_steamID reconcile failed slot={slot}: {error.Message}");
+            Server.PrintToConsole($"[BotHider] name sync failed slot={slot}: {e.Message}");
+        }
+
+        ulong steamId = snapshot.SteamId;
+        try
+        {
+            if (_pendingSid[slot] || player.SteamID != steamId) WriteVisibleSid(slot, player, steamId);
+        }
+        catch (Exception e)
+        {
+            Server.PrintToConsole($"[BotHider] SteamID sync failed slot={slot}: {e.Message}");
         }
     }
 
+    // Check all flair ranks.
     private static bool ScoreboardFlairMatches(CCSPlayerController player, uint itemDefIndex)
     {
         var inventory = player.InventoryServices;
@@ -361,248 +398,36 @@ public class BotHiderImplPlugin : BasePlugin
         return true;
     }
 
-    // This project uses bot_info.json identities. Queue the source selection as
-    // soon as the native shared-memory bridge is ready, before bots are created.
-    private void EnsureBotInfoNameSource()
+    // Apply flair and notify the rank array once.
+    private bool TryApplyScoreboardFlair(int slot, CCSPlayerController player, uint itemDefIndex)
     {
-        if (_client == null || _botInfoNameSourceQueued) return;
-        _botInfoNameSourceQueued = _client.SetNameSource(true);
-    }
-
-    // Apply the scoreboard flair rank span for one player
-    private static bool TryApplyScoreboardFlair(int slot, uint itemDefIndex)
-    {
-        var player = Utilities.GetPlayerFromSlot(slot);
-        if (player == null || !player.IsValid) return false;
         try
         {
             var inventory = player.InventoryServices;
             if (inventory == null) return false;
             var ranks = inventory.Rank;
             if (ranks.Length == 0) return false;
+            var flair = (MedalRank_t)itemDefIndex;
             for (int i = 0; i < ranks.Length; i++)
-                SetScoreboardFlairRank(player, ranks, i, itemDefIndex);
-            TrySetScoreboardStateChanged(player, "CCSPlayerController", "m_pInventoryServices");
+            {
+                if (ranks[i] == flair) continue;
+                _pendingScoreboardFlair[slot] = true;
+                ranks[i] = flair;
+            }
+            if (_pendingScoreboardFlair[slot])
+            {
+                int rankOffset = Schema.GetSchemaOffset("CCSPlayerController_InventoryServices", "m_rank");
+                NativeAPI.SchemaNetworkStateChanged(inventory.__m_pChainEntity.Handle,
+                    (uint)rankOffset, uint.MaxValue, uint.MaxValue);
+                _pendingScoreboardFlair[slot] = false;
+            }
             return true;
         }
         catch (Exception e)
         {
-            Server.PrintToConsole($"[BotHider] scoreboard flair write failed slot={slot}: {e.Message}");
+            Server.PrintToConsole($"[BotHider] flair write failed slot={slot}: {e.Message}");
             return false;
         }
     }
 
-    // Writes one rank entry and marks that offset dirty
-    private static void SetScoreboardFlairRank(CCSPlayerController player, Span<MedalRank_t> ranks,
-                                               int index, uint itemDefIndex)
-    {
-        ranks[index] = (MedalRank_t)itemDefIndex;
-        TrySetScoreboardStateChanged(
-            player,
-            "CCSPlayerController_InventoryServices",
-            "m_rank",
-            index * sizeof(uint));
-    }
-
-    // Calls SetStateChanged while tolerating schema differences
-    private static void TrySetScoreboardStateChanged(CBaseEntity entity, string className,
-                                                     string fieldName, int extraOffset = 0)
-    {
-        try
-        {
-            Utilities.SetStateChanged(entity, className, fieldName, extraOffset);
-        }
-        catch
-        {
-            // Scoreboard fields vary across game/CSS builds
-        }
-    }
-
-    // bh_status — dump every managed slot's state
-    [ConsoleCommand("bh_status", "List all BotHider-managed slots")]
-    [CommandHelper(0, "", CommandUsage.CLIENT_AND_SERVER)]
-    public void OnStatus(CCSPlayerController? player, CommandInfo cmd)
-    {
-        if (_client == null) { cmd.ReplyToCommand("[BotHider] not initialized"); return; }
-        // Hook/sig resolution line: ok only if every signature resolved
-        var sigs = _client.GetSignatures();
-        if (sigs.Length > 0)
-        {
-            bool allOk = sigs.All(s => s.Addr != 0);
-            string detail = string.Join(" ", sigs.Select(s => $"{s.Name}={s.Addr:X16}"));
-            cmd.ReplyToCommand($"[BotHider] hooks: {(allOk ? "ok" : "FAIL")} | {detail}");
-        }
-        var slots = _client.GetManagedSlots();
-        cmd.ReplyToCommand($"[BotHider] managed slots: {slots.Length}");
-        foreach (int s in slots)
-        {
-            var p = Utilities.GetPlayerFromSlot(s);
-            string isBot = (p != null && p.IsValid) ? p.IsBot.ToString() : "n/a";
-            cmd.ReplyToCommand(
-                $"  slot={s} incarnation={_client.GetSlotIncarnation(s)} " +
-                $"sid={_client.GetBotSteamId(s)}/{_client.GetBaseBotSteamId(s)} " +
-                $"name='{_client.GetPersonaName(s)}'/'{_client.GetBasePersonaName(s)}' " +
-                $"ping={_client.GetPing(s)} crosshair='{_client.GetCrosshairCode(s)}' " +
-                $"avatar={_client.HasBotAvatar(s)}/{_client.GetConfiguredAvatarSize(s)}B isbot={isBot}");
-        }
-    }
-
-    // bh_setsid <slot> <sid64> — set a bot's SteamID64
-    [ConsoleCommand("bh_setsid", "Set a bot's SteamID64: bh_setsid <slot> <sid64>")]
-    public void OnSetSid(CCSPlayerController? player, CommandInfo cmd)
-    {
-        if (_client == null) { cmd.ReplyToCommand("[BotHider] not initialized"); return; }
-        if (cmd.ArgCount < 3 || !int.TryParse(cmd.GetArg(1), out int slot)
-            || !ulong.TryParse(cmd.GetArg(2), out ulong sid))
-        { cmd.ReplyToCommand("usage: bh_setsid <slot> <sid64>"); return; }
-        bool ok = _client.SetBotSteamId(slot, sid);
-        cmd.ReplyToCommand($"[BotHider] SetBotSteamId({slot},{sid}) -> {ok}");
-    }
-
-    // bh_setname <slot> <name> — set a bot's persona name
-    [ConsoleCommand("bh_setname", "Set a bot's name: bh_setname <slot> <name>")]
-    public void OnSetName(CCSPlayerController? player, CommandInfo cmd)
-    {
-        if (_client == null) { cmd.ReplyToCommand("[BotHider] not initialized"); return; }
-        if (cmd.ArgCount < 3 || !int.TryParse(cmd.GetArg(1), out int slot))
-        { cmd.ReplyToCommand("usage: bh_setname <slot> <name>"); return; }
-        string name = cmd.GetArg(2);
-        bool ok = _client.SetPersonaName(slot, name);
-        string appliedName = ok ? _client.GetPersonaName(slot) : name;
-        cmd.ReplyToCommand($"[BotHider] SetPersonaName({slot},'{appliedName}') -> {ok}");
-    }
-
-    // bh_setflair <slot> <item_def_index> — set a bot's scoreboard flair
-    [ConsoleCommand("bh_setflair", "Set a bot's scoreboard flair: bh_setflair <slot> <item_def_index>")]
-    public void OnSetFlair(CCSPlayerController? player, CommandInfo cmd)
-    {
-        if (_client == null) { cmd.ReplyToCommand("[BotHider] not initialized"); return; }
-        if (cmd.ArgCount < 3 || !int.TryParse(cmd.GetArg(1), out int slot)
-            || !uint.TryParse(cmd.GetArg(2), out uint itemDefIndex))
-        { cmd.ReplyToCommand("usage: bh_setflair <slot> <item_def_index>"); return; }
-        bool ok = _client.SetScoreboardFlair(slot, itemDefIndex);
-        cmd.ReplyToCommand($"[BotHider] SetScoreboardFlair({slot},{itemDefIndex}) -> {ok}");
-    }
-
-    // bh_setcrosshair <slot> <code> - set a bot's crosshair code
-    [ConsoleCommand("bh_setcrosshair", "Set a bot's crosshair: bh_setcrosshair <slot> <code>")]
-    public void OnSetCrosshair(CCSPlayerController? player, CommandInfo cmd)
-    {
-        if (_client == null) { cmd.ReplyToCommand("[BotHider] not initialized"); return; }
-        if (cmd.ArgCount < 3 || !int.TryParse(cmd.GetArg(1), out int slot))
-        { cmd.ReplyToCommand("usage: bh_setcrosshair <slot> <code>"); return; }
-        string code = cmd.GetArg(2);
-        bool ok = _client.SetCrosshairCode(slot, code);
-        cmd.ReplyToCommand($"[BotHider] SetCrosshairCode({slot},'{code}') -> {ok}");
-    }
-
-    [ConsoleCommand("bh_setavatar", "Set a bot avatar: bh_setavatar <slot> <png_path|0>")]
-    [CommandHelper(2, "<slot> <png_path|0>", CommandUsage.CLIENT_AND_SERVER)]
-    [RequiresPermissions("@css/root")]
-    public void OnSetAvatar(CCSPlayerController? player, CommandInfo cmd)
-    {
-        if (_client == null)
-        {
-            cmd.ReplyToCommand("[BotHider] not initialized");
-            return;
-        }
-        if (cmd.ArgCount < 3 || !int.TryParse(cmd.GetArg(1), out int slot))
-        {
-            cmd.ReplyToCommand("usage: bh_setavatar <slot> <png_path|0>");
-            return;
-        }
-
-        string path = cmd.GetArg(2);
-        bool ok = _client.TrySetBotAvatar(slot, path, out string error);
-        cmd.ReplyToCommand(ok
-            ? path == "0"
-                ? $"[BotHider] avatar clear queued slot={slot}"
-                : $"[BotHider] avatar queued slot={slot} bytes={_client.GetConfiguredAvatarSize(slot)}"
-            : $"[BotHider] avatar rejected slot={slot}: {error}");
-    }
-
-    // bh_disguise <0|1> — toggle the m_bFakePlayer disguise
-    [ConsoleCommand("bh_disguise", "Toggle disguise: bh_disguise <0|1>")]
-    public void OnDisguise(CCSPlayerController? player, CommandInfo cmd)
-    {
-        if (_client == null) { cmd.ReplyToCommand("[BotHider] not initialized"); return; }
-        if (cmd.ArgCount < 2 || !int.TryParse(cmd.GetArg(1), out int v))
-        { cmd.ReplyToCommand("usage: bh_disguise <0|1>"); return; }
-        bool enabled = v != 0;
-        bool ok = _client.SetDisguise(enabled);
-        cmd.ReplyToCommand($"[BotHider] disguise -> {(enabled ? "ON" : "OFF")} ({ok})");
-    }
-
-    // bh_namesource <0|1> — 0=botprofile name (default), 1=bot_info.json name
-    [ConsoleCommand("bh_namesource", "Set display-name source: bh_namesource <0|1> (0=botprofile 1=bot_info)")]
-    public void OnNameSource(CCSPlayerController? player, CommandInfo cmd)
-    {
-        if (_client == null) { cmd.ReplyToCommand("[BotHider] not initialized"); return; }
-        if (cmd.ArgCount < 2 || !int.TryParse(cmd.GetArg(1), out int v))
-        { cmd.ReplyToCommand("usage: bh_namesource <0|1> (0=botprofile 1=bot_info)"); return; }
-        bool useBotInfo = v != 0;
-        bool ok = _client.SetNameSource(useBotInfo);
-        cmd.ReplyToCommand($"[BotHider] name source -> {(useBotInfo ? "bot_info" : "botprofile")} ({ok})");
-    }
-}
-
-internal sealed class BotHiderCapabilityApi : IBotHiderApi
-{
-    private readonly SharedMemoryClient _client;
-
-    public BotHiderCapabilityApi(SharedMemoryClient client)
-    {
-        _client = client;
-    }
-
-    // Returns whether the slot is managed by BotHider.
-    public bool IsManagedBot(int slot) => _client.IsManagedBot(slot);
-
-    // Returns the current synthetic SteamID64 for the slot.
-    public ulong GetBotSteamId(int slot) => _client.GetBotSteamId(slot);
-
-    // Returns all managed engine slots.
-    public int[] GetManagedSlots() => _client.GetManagedSlots();
-
-    // Returns the current persona name for the slot.
-    public string GetPersonaName(int slot) => _client.GetPersonaName(slot);
-
-    // Returns the current visible ping for the slot.
-    public int GetPing(int slot) => _client.GetPing(slot);
-
-    // Returns the current crosshair code for the slot.
-    public string GetCrosshairCode(int slot) => _client.GetCrosshairCode(slot);
-
-    public bool HasBotAvatar(int slot) => _client.HasBotAvatar(slot);
-
-    // Returns the current scoreboard flair item definition index
-    public uint GetScoreboardFlair(int slot) => _client.GetScoreboardFlair(slot);
-
-    // Returns the resolved signature table.
-    public (string Name, ulong Addr)[] GetSignatures() => _client.GetSignatures();
-
-    // Updates the synthetic SteamID64 for a managed bot.
-    public bool SetBotSteamId(int slot, ulong steamId64) =>
-        _client.SetBotSteamId(slot, steamId64);
-
-    // Updates the visible PlayerName through the existing callback path.
-    public bool SetPersonaName(int slot, string name) =>
-        _client.SetPersonaName(slot, name);
-
-    // Updates the visible scoreboard flair through the C# rank writer
-    public bool SetScoreboardFlair(int slot, uint itemDefIndex) =>
-        _client.SetScoreboardFlair(slot, itemDefIndex);
-
-    // Set crosshair code for a managed bot, empty or "0" to clear
-    public bool SetCrosshairCode(int slot, string code) =>
-        _client.SetCrosshairCode(slot, code);
-
-    public bool SetBotAvatar(int slot, string pngPath) =>
-        _client.SetBotAvatar(slot, pngPath);
-
-    // Toggles the global disguise behavior.
-    public bool SetDisguise(bool enabled) => _client.SetDisguise(enabled);
-
-    // Toggles the global display-name source behavior.
-    public bool SetNameSource(bool useBotInfo) => _client.SetNameSource(useBotInfo);
 }

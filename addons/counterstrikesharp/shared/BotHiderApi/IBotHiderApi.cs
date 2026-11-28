@@ -5,7 +5,13 @@ public static class BotHiderContract
     public const int MaxPlayerNameUtf8Bytes = 31;
 }
 
-// Slot is the engine player slot (CCSPlayerController.Slot.Value)
+public enum BotIdentityMode
+{
+    Player = 0,
+    Bot = 1,
+}
+
+// Game-thread API; player slots are 0-63.
 public interface IBotHiderApi
 {
     bool IsManagedBot(int slot);
@@ -20,33 +26,31 @@ public interface IBotHiderApi
 
     string GetCrosshairCode(int slot);
 
-    // Returns whether a custom avatar is currently applied to the managed bot
+    // Check avatar application.
     bool HasBotAvatar(int slot);
 
-    // Returns the current scoreboard flair item definition index
+    // Read the flair item definition index.
     uint GetScoreboardFlair(int slot);
 
-    // Resolved hook/signature addresses (addr==0 means unresolved)
+    // Hook addresses; 0=unresolved.
     (string Name, ulong Addr)[] GetSignatures();
 
-    // returns false if the slot is out of range.
     bool SetBotSteamId(int slot, ulong steamId64);
 
-    // Set crosshair code, empty or "0" to clear
+    // Set crosshair; empty or "0" clears it.
     bool SetCrosshairCode(int slot, string code);
 
-    // Reads and applies a PNG avatar file, or clears it when pngPath is "0"
+    // Queue a fresh PNG read from addons/avatars; "0" clears it. True does not mean applied.
     bool SetBotAvatar(int slot, string pngPath);
 
-    // Normalizes the name to at most 31 UTF-8 bytes and rejects an empty result
+    // Normalize to at most 31 UTF-8 bytes; empty names fail.
     bool SetPersonaName(int slot, string name);
 
-    // returns false if the slot/flair is invalid
     bool SetScoreboardFlair(int slot, uint itemDefIndex);
 
-    // Global disguise toggle
-    bool SetDisguise(bool enabled);
+    // Set the global identity mode.
+    bool SetIdentityMode(BotIdentityMode mode);
 
-    // Display-name source toggle; true=bot_info.json name, false=botprofile name (affects newly created bots)
+    // New-bot names: true=bot_info.json, false=botprofile.
     bool SetNameSource(bool useBotInfo);
 }

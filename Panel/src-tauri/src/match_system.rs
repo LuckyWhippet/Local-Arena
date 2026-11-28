@@ -250,8 +250,28 @@ fn profile_names(csgo: &Path, difficulty: &str) -> Result<Vec<String>> {
 
 fn identity_names(csgo: &Path) -> Result<HashSet<String>> {
     let path = csgo.join("addons/BotHider/bot_info.json");
-    let identities: serde_json::Map<String, serde_json::Value> = read_json(&path)?;
-    Ok(identities.keys().map(|name| name.to_ascii_lowercase()).collect())
+    let identities: serde_json::Value = read_json(&path)?;
+    let mut names = HashSet::new();
+    // BotHider 0.7 stores identities under "players", keyed by account id, and
+    // keeps the display name in player_name. Older releases keyed by name.
+    match identities.get("players").and_then(|players| players.as_object()) {
+        Some(players) => {
+            for player in players.values() {
+                if let Some(name) = player.get("player_name").and_then(|name| name.as_str()) {
+                    names.insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+        None => {
+            for name in identities.as_object().into_iter().flatten().map(|(key, _)| key) {
+                names.insert(name.to_ascii_lowercase());
+            }
+        }
+    }
+    if names.is_empty() {
+        return Err(AppError::invalid("BotHider identity catalog is empty"));
+    }
+    Ok(names)
 }
 
 fn profiles_with_identities(profiles: Vec<String>, identities: &HashSet<String>) -> Vec<String> {

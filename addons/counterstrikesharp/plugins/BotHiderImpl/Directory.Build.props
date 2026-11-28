@@ -1,0 +1,9 @@
+<Project>
+  <!-- Local Arena fork: upstream derives the version from its CMake project file,
+       which is not part of the vendored C# tree. Pin it here instead. -->
+  <PropertyGroup>
+    <PluginVersion Condition="'$(PluginVersion)' == ''">0.7.2</PluginVersion>
+    <Version>$(PluginVersion)</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+  </PropertyGroup>
+</Project>

@@ -30,6 +30,15 @@ function Get-JsonCount([string]$RelativePath) {
                 return $document.RootElement.GetArrayLength()
             }
             if ($document.RootElement.ValueKind -eq [System.Text.Json.JsonValueKind]::Object) {
+                # BotHider 0.7 keeps identities under players; count those, not
+                # the two top-level maps.
+                $players = [System.Text.Json.JsonElement]::new()
+                if ($document.RootElement.TryGetProperty('players', [ref]$players) -and
+                    $players.ValueKind -eq [System.Text.Json.JsonValueKind]::Object) {
+                    $count = 0
+                    foreach ($property in $players.EnumerateObject()) { $count++ }
+                    return $count
+                }
                 $count = 0
                 foreach ($property in $document.RootElement.EnumerateObject()) { $count++ }
                 return $count
@@ -41,7 +50,7 @@ function Get-JsonCount([string]$RelativePath) {
         }
     }
     catch {
-        Add-Failure "Invalid JSON $RelativePath`: $($_.Exception.Message)"
+        Add-Failure ('Invalid JSON ' + $RelativePath + ' - ' + $_.Exception.Message)
         return -1
     }
 }
@@ -462,17 +471,24 @@ function Assert-BotProfileContent([string]$Profile, [string]$Label) {
     }
 }
 
+# The fork forwards managed-bot names onto the CCSPlayerController schema.
+# Re-check that those writes survive an upstream BotHider refresh, and that the
+# capability API still exposes the identity calls the Plus plugins depend on.
 $botHiderImpl = Get-Content -LiteralPath (Join-Path $repo "addons/counterstrikesharp/plugins/BotHiderImpl/BotHiderImplPlugin.cs") -Raw
-if ($botHiderImpl -notmatch "foreach \(int slot in managedSlots\)" -or
-    $botHiderImpl -notmatch "player\.PlayerName = name" -or
-    $botHiderImpl -notmatch 'ModuleVersion => "0\.3\.3"' -or
-    $botHiderImpl -notmatch "EnsureBotInfoNameSource\(\)") {
-    Add-Failure "BotHiderImpl no longer preserves the v0.3.3 managed-name integration."
+if ($botHiderImpl -notmatch "player\.PlayerName = name" -or
+    $botHiderImpl -notmatch 'Utilities\.SetStateChanged\(player, "CBasePlayerController", "m_iszPlayerName"\)') {
+    Add-Failure "BotHiderImpl no longer writes managed-bot names onto the controller schema."
+}
+$botHiderApi = Get-Content -LiteralPath (Join-Path $repo "addons/counterstrikesharp/shared/BotHiderApi/IBotHiderApi.cs") -Raw
+if ($botHiderApi -notmatch "bool SetIdentityMode\(BotIdentityMode mode\);" -or
+    $botHiderApi -notmatch "bool SetNameSource\(bool useBotInfo\);" -or
+    $botHiderApi -notmatch "bool SetPersonaName\(int slot, string name\);") {
+    Add-Failure "BotHiderApi no longer exposes the identity contract the Plus plugins call."
 }
 $botHiderGameData = Get-Content -LiteralPath (Join-Path $repo "addons/BotHider/gamedata.json") -Raw
 if ($botHiderGameData -notmatch '"CServerSideClient::SetName"' -or
     $botHiderGameData -notmatch '"CNetworkGameServer::PackEntities"') {
-    Add-Failure "BotHider gamedata no longer contains the v0.3.3 name and identity targets."
+    Add-Failure "BotHider gamedata is missing the name and identity targets."
 }
 foreach ($difficulty in @("VeryLow", "Low", "Medium", "High")) {
     $profilePath = Join-Path $repo "overrides/$difficulty/botprofile.db"
@@ -728,13 +744,15 @@ if ($PackageRoot) {
     if (Test-Path -LiteralPath $native) {
         $nativeHash = (Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($nativeHash -ne $manifest.botHider.windowsDllSha256.ToLowerInvariant()) {
-            Add-Failure "Package BotHider.dll is not the verified v0.3.3 build: $nativeHash"
+            Add-Failure "Package BotHider.dll is not the verified build: $nativeHash"
         }
     }
 
     $pinnedRuntimeFiles = @(
         @{ Relative = "addons/metamod/bin/win64/server.dll"; Hash = $manifest.metamod.windowsLoaderSha256; Label = "Metamod" },
         @{ Relative = "addons/counterstrikesharp/bin/win64/counterstrikesharp.dll"; Hash = $manifest.counterStrikeSharp.windowsCoreSha256; Label = "CounterStrikeSharp" },
+        @{ Relative = "addons/BotController/bin/win64/BotController.dll"; Hash = $manifest.botController.windowsDllSha256; Label = "BotController native" },
+        @{ Relative = "addons/BotVision/bin/win64/BotVision.dll"; Hash = $manifest.botVision.windowsDllSha256; Label = "BotVision native" },
         @{ Relative = "addons/RayTrace/bin/win64/RayTrace.dll"; Hash = $manifest.rayTrace.windowsDllSha256; Label = "RayTrace native" },
         @{ Relative = "addons/counterstrikesharp/plugins/RayTraceImpl/RayTraceImpl.dll"; Hash = $manifest.rayTrace.cssImplSha256; Label = "RayTrace CSS" }
     )
@@ -751,12 +769,15 @@ if ($PackageRoot) {
     $builtPlugins = @(
         @{ Name = "BotAI"; Framework = "net10.0" },
         @{ Name = "BotAimImprover"; Framework = "net10.0" },
-        @{ Name = "BotBuy"; Framework = "net8.0" },
+        @{ Name = "BotBuy"; Framework = "net10.0" },
         @{ Name = "BotControllerImpl"; Framework = "net10.0" },
         @{ Name = "BotRandomizer"; Framework = "net10.0" },
+        @{ Name = "BotState"; Framework = "net10.0" },
         @{ Name = "NadeSystem"; Framework = "net10.0" },
-        @{ Name = "RoundDamageRecap"; Framework = "net10.0" }
-        @{ Name = "PlusMatchCoordinator"; Framework = "net8.0" }
+        @{ Name = "RoundDamageRecap"; Framework = "net10.0" },
+        @{ Name = "PlusMatchCoordinator"; Framework = "net10.0" },
+        @{ Name = "PlusTactics"; Framework = "net10.0" },
+        @{ Name = "TeamLineupInjector"; Framework = "net10.0" }
     )
     foreach ($plugin in $builtPlugins) {
         $packageDll = Join-Path $package "addons/counterstrikesharp/plugins/$($plugin.Name)/$($plugin.Name).dll"

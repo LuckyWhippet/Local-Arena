@@ -1,82 +1,140 @@
-// CounterStrikeSharp plugin: record a player's per-tick input and replay it on
-// Chat commands:
-//   !record [fileName] / !stoprecord  capture your own input, save to disk
-//   !replay <botSlot> [fileName]      play a recording back on a bot
-//   !stopreplay <botSlot>        stop a bot's replay
+// CounterStrikeSharp recording provider and shared API.
 
 using System.IO;
+using System.Text.Json;
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Core.Attributes.Registration;
 using CounterStrikeSharp.API.Core.Capabilities;
 using CounterStrikeSharp.API.Modules.Commands;
+using CounterStrikeSharp.API.Modules.Admin;
 using CounterStrikeSharp.API.Modules.Utils;
 
 using BotControllerApi;
 
 namespace BotControllerImpl;
 
-public class BotControllerPlugin : BasePlugin
+public partial class BotControllerPlugin : BasePlugin
 {
     public override string ModuleName => "BotControllerImpl";
-    public override string ModuleVersion => "0.5.2";
+    public override string ModuleVersion => PluginBuildInfo.DisplayVersion;
     public override string ModuleAuthor => "XBribo";
     public override string ModuleDescription =>
-        "Record a player's movement and replay it on a bot.";
+        "Record & Replay and Control CS2 bots.";
 
-    // Record and replay must share a tickrate; adjust if your server differs.
-    private const int Tickrate = 64;
+    private RecordingSessions? _sessions;
+    private RecordingSessions Sessions => _sessions ??= new(
+        RecordingsDir, RegisterPawnForSlot, NotifyPlayer,
+        message => Server.PrintToConsole($"[BotController] {message}"));
+    private BotControllerApiImpl? _api;
+    private CommandPermissionsConfig _commandPermissions = new(true);
 
-    private readonly ReplayDriver _driver = new();
-    private readonly Dictionary<int, string> _recordingFiles = new();
-
-    // Loads the managed plugin and publishes its shared API
     public override void Load(bool hotReload)
     {
-        if (!BotController.IsCompatible())
+        if (TryStart()) return;
+        if (hotReload) throw new InvalidOperationException(NativeBridge.Unavailable);
+
+        string? failure = null;
+        Listeners.OnMetamodAllPluginsLoaded retry = () =>
         {
-            Server.PrintToConsole("[BotController] BotController ABI mismatch; disabled.");
-            return;
-        }
+            try
+            {
+                if (!TryStart()) failure = NativeBridge.Unavailable;
+            }
+            catch (Exception ex)
+            {
+                failure = ex.Message;
+            }
+        };
 
-        // Publish the cross-plugin API
-        // Consumers: BotControllerCapability.Cap.Get().
-        Capabilities.RegisterPluginCapability(
-            BotControllerCapability.Cap, () => new BotControllerApiImpl());
-
-        Directory.CreateDirectory(RecordingsDir);
-        RegisterListener<Listeners.OnTick>(_driver.Tick);
+        RegisterListener(retry);
+        Server.NextWorldUpdate(() =>
+        {
+            if (!Listeners.ContainsKey(retry)) return; // Already unloaded.
+            RemoveListener(retry);
+            if (_api == null && failure == null) retry(); // Late load missed the event.
+            if (failure != null) TerminateSelf(failure);
+        });
     }
 
-    private string RecordingsDir => Path.Combine(ModuleDirectory, "recordings");
-    // Resolves an optional recording name to a safe plugin-local JSON path
-    private bool TryGetRecordingFile(string? fileName, ulong steamId, out string file)
+    private bool TryStart()
     {
-        string name = string.IsNullOrWhiteSpace(fileName)
-            ? steamId.ToString()
-            : fileName;
+        if (!NativeBridge.TryBind()) return false;
+        Server.PrintToConsole($"[BotController] {ModuleVersion}");
+        LoadCommandPermissions();
+        ResetSessions();
 
-        if (name != Path.GetFileName(name) ||
-            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-        {
-            file = string.Empty;
-            return false;
-        }
-
-        if (name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-            name = name[..^5];
-
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            file = string.Empty;
-            return false;
-        }
-
-        file = Path.Combine(RecordingsDir, $"{name}.json");
+        Directory.CreateDirectory(RecordingsDir);
+        RegisterListener<Listeners.OnTick>(OnTick);
+        RegisterListener<Listeners.OnMapStart>(_ => ResetSessions());
+        RegisterListener<Listeners.OnMapEnd>(ResetSessions);
+        RegisterListener<Listeners.OnClientDisconnect>(OnDisconnect);
+        var api = new BotControllerApiImpl();
+        BotControllerProvider.Attach(api,
+            supplier => Capabilities.RegisterPluginCapability(BotControllerCapability.Cap, supplier));
+        _api = api;
         return true;
     }
 
-    // Find a connected player/bot by its slot, or null.
+    // Drains native buffer readers before unload.
+    public override void Unload(bool hotReload)
+    {
+        BotControllerProvider.Detach(_api);
+        _api?.Dispose();
+        _api = null;
+        _sessions?.Drain();
+        _sessions = null;
+    }
+
+    private void LoadCommandPermissions()
+    {
+        _commandPermissions = new(true);
+        try
+        {
+            _commandPermissions = CommandPermissionsConfig.Load(
+                Path.Combine(Server.GameDirectory, "csgo", "addons", "BotController", "config.json"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Server.PrintToConsole("[BotController] Permission config failed; using restricted defaults");
+        }
+    }
+
+    private bool CanExecuteReplayCommand(CCSPlayerController player, CommandInfo cmd)
+    {
+        if (!_commandPermissions.RequirePermissions) return true;
+        if (player.AuthorizedSteamID != null &&
+            (AdminManager.PlayerHasPermissions(player, "@css/root") ||
+             AdminManager.PlayerHasPermissions(player, "@css/admin") ||
+             AdminManager.PlayerHasPermissions(player, _commandPermissions.Permission))) return true;
+
+        cmd.ReplyToCommand($"[BotController] permission required: {_commandPermissions.Permission}, @css/root or @css/admin");
+        return false;
+    }
+
+    // Invalidates sessions before slot reuse.
+    private void OnDisconnect(int slot)
+    {
+        if (_api == null) return;
+        Sessions.Disconnect(slot);
+    }
+
+    // Pins pending saves to stopped buffers.
+    private void ResetSessions() => Sessions.Reset();
+
+    // Completes file jobs on the game thread.
+    private void OnTick() => Sessions.Tick();
+
+    // Reports job results to the requesting player.
+    private static void NotifyPlayer(int slot, ulong steamId, string message)
+    {
+        var player = ControllerForSlot(slot);
+        if (player is { IsValid: true } && player.SteamID == steamId)
+            player.PrintToChat($"[BotController] {message}");
+    }
+
+    private string RecordingsDir => Path.Combine(ModuleDirectory, "recordings");
+    // Finds a connected player or Bot by slot.
     private static CCSPlayerController? ControllerForSlot(int slot)
     {
         foreach (var p in Utilities.GetPlayers())
@@ -84,108 +142,68 @@ public class BotControllerPlugin : BasePlugin
         return null;
     }
 
-    // Registers the live bot pawn pointer required by the current native replay path.
-    private static bool RegisterReplayPawnForSlot(int slot)
+    // Resolves the slot's entity directly.
+    private static string? RegisterPawnForSlot(int slot)
     {
-        var player = ControllerForSlot(slot);
-        if (player is not { IsValid: true } ||
-            player.PlayerPawn is not { IsValid: true, Value.IsValid: true })
-            return false;
+        if (slot is < 0 or >= 64) return "Slot must be 0..63.";
+        var player = Utilities.GetPlayerFromSlot(slot);
+        if (player is not { IsValid: true }) return $"Slot {slot}: controller unavailable.";
+        var pawn = player.PlayerPawn;
+        if (pawn is not { IsValid: true, Value.IsValid: true }) return $"Slot {slot}: pawn unavailable.";
 
-        return BotController.SetReplayPawn(slot, player.PlayerPawn.Value.Handle);
+        return BotController.SetReplayPawn(slot, pawn.Value.Handle)
+            ? null
+            : $"Slot {slot}: native pawn registration failed.";
     }
 
-    // Starts recording under the optional file name
+    // Starts recording to the selected file.
     [ConsoleCommand("css_record", "Start recording: !record [fileName]")]
     [CommandHelper(whoCanExecute: CommandUsage.CLIENT_ONLY)]
     public void OnRecord(CCSPlayerController? player, CommandInfo cmd)
     {
-        if (player == null || !player.IsValid) return;
-        string? fileName = cmd.ArgCount >= 2 ? cmd.GetArg(1) : null;
-        if (cmd.ArgCount > 2 ||
-            !TryGetRecordingFile(fileName, player.SteamID, out string file))
+        if (_api == null || player == null || !player.IsValid) return;
+        if (cmd.ArgCount > 2)
         {
             cmd.ReplyToCommand("[BotController] Usage: !record [fileName]");
             return;
         }
-        if (!BotController.StartRecord(player.Slot))
-        {
-            cmd.ReplyToCommand("[BotController] Failed to start recording.");
-            return;
-        }
-        _recordingFiles[player.Slot] = file;
-        cmd.ReplyToCommand("[BotController] Recording. Use !stoprecord to finish.");
+        string? fileName = cmd.ArgCount >= 2 ? cmd.GetArg(1) : null;
+        cmd.ReplyToCommand($"[BotController] {Sessions.StartRecord(player.Slot, player.SteamID, fileName)}");
     }
 
-    // Stops recording and saves it under the selected file name
+    // Stops and saves the recording.
     [ConsoleCommand("css_stoprecord", "Stop recording and save to disk")]
     [CommandHelper(whoCanExecute: CommandUsage.CLIENT_ONLY)]
     public void OnStopRecord(CCSPlayerController? player, CommandInfo cmd)
     {
-        if (player == null || !player.IsValid) return;
-        BotController.StopRecord(player.Slot);
-
-        if (!_recordingFiles.Remove(player.Slot, out string? file) &&
-            !TryGetRecordingFile(null, player.SteamID, out file))
-            return;
-
-        int saved = MotionStore.SaveToFile(player.Slot, file, Tickrate);
-        cmd.ReplyToCommand(saved > 0
-            ? $"[BotController] Saved {saved} ticks."
-            : "[BotController] Nothing recorded.");
+        if (_api == null || player == null || !player.IsValid) return;
+        cmd.ReplyToCommand($"[BotController] {Sessions.StopRecord(player.Slot, player.SteamID)}");
     }
 
-    // Loads the optional recording file and replays it on a bot
-    [ConsoleCommand("css_replay", "Replay a recording: !replay <botSlot> [fileName]")]
-    [CommandHelper(minArgs: 1, usage: "<botSlot> [fileName]", whoCanExecute: CommandUsage.CLIENT_ONLY)]
+    // Loads a recording for the target slot.
+    [ConsoleCommand("css_replay", "Replay a recording: !replay <slot> [fileName]")]
+    [CommandHelper(minArgs: 1, usage: "<slot> [fileName]", whoCanExecute: CommandUsage.CLIENT_ONLY)]
     public void OnReplay(CCSPlayerController? player, CommandInfo cmd)
     {
-        if (player == null || !player.IsValid) return;
+        if (_api == null || player == null || !player.IsValid) return;
+        if (!CanExecuteReplayCommand(player, cmd)) return;
+        if (cmd.ArgCount > 3 || !int.TryParse(cmd.GetArg(1), out int slot))
+        {
+            cmd.ReplyToCommand("[BotController] Usage: !replay <slot> [fileName]");
+            return;
+        }
         string? fileName = cmd.ArgCount >= 3 ? cmd.GetArg(2) : null;
-        if (cmd.ArgCount > 3 ||
-            !int.TryParse(cmd.GetArg(1), out int botSlot) ||
-            !TryGetRecordingFile(fileName, player.SteamID, out string file))
-        {
-            cmd.ReplyToCommand("[BotController] Usage: !replay <botSlot> [fileName]");
-            return;
-        }
-        if (!File.Exists(file))
-        {
-            cmd.ReplyToCommand("[BotController] No recording found. Use !record first.");
-            return;
-        }
-
-        MotionRecording rec = MotionStore.LoadFromFile(file);
-        if (rec.Ticks.Length == 0)
-        {
-            cmd.ReplyToCommand("[BotController] Recording is empty.");
-            return;
-        }
-        if (rec.Tickrate != Tickrate)
-            cmd.ReplyToCommand($"[BotController] WARN tickrate mismatch: recorded {rec.Tickrate}, server {Tickrate}.");
-
-        if (BotController.LoadReplay(botSlot, rec.Ticks, rec.Subticks) &&
-            RegisterReplayPawnForSlot(botSlot) &&
-            BotController.StartReplay(botSlot))
-        {
-            _driver.Track(botSlot);
-            cmd.ReplyToCommand($"[BotController] Replaying on bot slot {botSlot}.");
-        }
-        else
-        {
-            cmd.ReplyToCommand("[BotController] Failed to start replay.");
-        }
+        cmd.ReplyToCommand($"[BotController] {Sessions.StartReplay(slot, fileName, player.Slot, player.SteamID)}");
     }
 
-    // Stops replay on the selected bot slot
-    [ConsoleCommand("css_stopreplay", "Stop a bot's replay: !stopreplay <botSlot>")]
-    [CommandHelper(minArgs: 1, usage: "<botSlot>", whoCanExecute: CommandUsage.CLIENT_ONLY)]
+    // Stops the target slot's replay.
+    [ConsoleCommand("css_stopreplay", "Stop a replay: !stopreplay <slot>")]
+    [CommandHelper(minArgs: 1, usage: "<slot>", whoCanExecute: CommandUsage.CLIENT_ONLY)]
     public void OnStopReplay(CCSPlayerController? player, CommandInfo cmd)
     {
-        if (player == null || !player.IsValid) return;
-        if (!int.TryParse(cmd.GetArg(1), out int botSlot)) return;
-        BotController.StopReplay(botSlot);
-        _driver.Release(botSlot);
-        cmd.ReplyToCommand($"[BotController] Stopped replay on bot slot {botSlot}.");
+        if (_api == null || player == null || !player.IsValid) return;
+        if (!CanExecuteReplayCommand(player, cmd)) return;
+        if (!int.TryParse(cmd.GetArg(1), out int slot)) return;
+        cmd.ReplyToCommand($"[BotController] {Sessions.StopReplay(slot)}");
     }
 }

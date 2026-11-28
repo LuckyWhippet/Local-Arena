@@ -1,0 +1,23 @@
+<Project>
+  <!-- Local Arena fork: generate the build metadata class the plugins reference. -->
+  <Target Name="GeneratePluginBuildInfo" BeforeTargets="CoreCompile">
+    <Error Condition="'$(PluginVersion)' == ''" Text="PluginVersion must be supplied." />
+    <PropertyGroup>
+      <_PluginBuildTime>$([System.DateTime]::UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'"))</_PluginBuildTime>
+      <_PluginBuildInfo>$(IntermediateOutputPath)PluginBuildInfo.g.cs</_PluginBuildInfo>
+    </PropertyGroup>
+    <ItemGroup>
+      <_PluginBuildLine Include="// Generated build metadata." />
+      <_PluginBuildLine Include="internal static class PluginBuildInfo {" />
+      <_PluginBuildLine Include="public const string Version = &quot;$(PluginVersion)&quot;%3B" />
+      <_PluginBuildLine Include="public const string BuildTime = &quot;$(_PluginBuildTime)&quot;%3B" />
+      <_PluginBuildLine Include="public static readonly string DisplayVersion = &quot;v&quot; + Version%3B" />
+      <_PluginBuildLine Include="}" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_PluginBuildInfo)" Lines="@(_PluginBuildLine)" Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
+    <ItemGroup>
+      <Compile Include="$(_PluginBuildInfo)" />
+      <FileWrites Include="$(_PluginBuildInfo)" />
+    </ItemGroup>
+  </Target>
+</Project>

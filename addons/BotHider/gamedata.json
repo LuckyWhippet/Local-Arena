@@ -7,52 +7,68 @@
     },
     "comment": "destroys leftover bot controllers"
   },
-
   "CCSBotManager::MaintainBotQuota": {
     "signatures": {
       "library": "server",
-      "windows": "40 55 41 56 48 8D 6C 24 ? 48 81 EC ? ? ? ? 4C 8B F1 FF 15",
-      "linux": "55 31 F6 48 89 E5 41 57 41 56 49 89 FE 31 FF 41 55 41 54 53 48 83 EC 28"
+      "windows": "40 55 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 4C 8B F9 FF 15",
+      "linux": "55 31 F6 48 89 E5 41 57 49 89 FF"
     },
     "comment": "runs the bot quota pass"
+  },
+  "CBaseIssue::CountPotentialVoters": {
+    "signatures": {
+      "library": "server",
+      "windows": "48 89 5C 24 ? 48 89 74 24 ? 57 41 56 41 57 48 83 EC ? 48 8B 05 ? ? ? ? 45 33 F6",
+      "linux": "55 48 89 E5 41 57 41 56 49 89 FE 41 55 41 54 53 31 DB 48 83 EC ? 4C 8D 2D ? ? ? ? 49 8B 45 ? 44 8B 60 ? 45 85 E4 0F 8E ? ? ? ? C7 45 ? ? ? ? ? 31 FF E8 ? ? ? ? 49 8B 55 ? 44 8B 62 ? 48 85 C0 0F 84 ? ? ? ? 45 31 FF 44 39 E3 0F 85"
+    },
+    "comment": "counts eligible voters"
   },
   "CCSPlayerController::HandleCommand_JoinTeam": {
     "signatures": {
       "library": "server",
       "windows": "48 89 5C 24 ? 44 88 44 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 48 8B 3D",
-      "linux": ""
+      "linux": "55 48 89 E5 41 57 41 56 41 55 41 54 41 89 F4 53 48 89 FB 48 81 EC ? ? ? ? 48 8D 05"
     },
     "comment": "handles player team join requests"
   },
   "MpHumanTeam_ApplyRestriction": {
     "signatures": {
       "library": "server",
-      "windows": "40 55 48 8D 6C 24 ? 48 81 EC ? ? ? ? BA",
-      "linux": ""
+      "windows": "40 55 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 8D 0D",
+      "linux": "55 48 89 E5 41 57 41 56 41 55 41 54 53 48 81 EC ? ? ? ? E8 ? ? ? ? 89 C3"
     },
     "comment": "applies the human team restriction"
   },
   "CNetworkGameServer::PackEntities": {
     "signatures": {
       "library": "engine2",
-      "windows": "4C 89 4C 24 ? 44 89 44 24 ? 48 89 54 24 ? 48 89 4C 24 ? 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ? ? ? ? B8 ? ? ? ? E8 ? ? ? ? 48 2B E0 4D 63 F8",
-      "linux": ""
+      "windows": "4C 89 4C 24 ? 44 89 44 24 ? 48 89 54 24 ? 48 89 4C 24 ? 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ? ? ? ? B8 ? ? ? ? E8 ? ? ? ? 48 2B E0 4C 8B E9",
+      "linux": "55 48 89 E5 41 57 41 89 D7 41 56 49 89 CE 41 55 41 54"
     },
     "comment": "packs network entities for clients"
+  },
+  "CCSGameRules::EndMatchState": {
+    "signatures": {
+      "library": "server",
+      "windows": "48 8B C4 55 41 57 48 8D A8 ? ? ? ? 48 81 EC ? ? ? ? 80 3D",
+      "linux": "55 48 89 E5 41 57 41 56 41 55 41 54 53 48 81 EC ? ? ? ? 48 89 BD ? ? ? ? E8"
+    },
+    "comment": "temporarily restores bot identity during end-match team resets"
+  },
+  "CSPlayerController::ScriptIsBot": {
+    "signatures": {
+      "library": "server",
+      "windows": "40 55 ? ? ? 48 83 EC ? ? ? ? BA 01 00 00 00 ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? 8B ? ? ? ? ? B9 ? ? ? ? C1 E8 08 A8 01",
+      "linux": "55 BE 01 00 00 00 48 89 E5 ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? 8B ? ? ? ? ? 25 00 01 00 00 83 F8 01"
+    },
+    "comment": "map-script IsBot callback"
   },
   "CServerSideClient::SetName": {
     "offsets": {
       "windows": 61,
-      "linux": -1
+      "linux": 63
     },
     "comment": "updates the client display name"
-  },
-  "GameResourceServiceServer::m_pEntitySystem": {
-    "offsets": {
-      "windows": 88,
-      "linux": 88
-    },
-    "comment": "resolves the game entity system"
   },
   "CEntitySystem::m_EntityList": {
     "offsets": {
@@ -82,33 +98,12 @@
     },
     "comment": "resolves an entity class name"
   },
-  "CBaseEntity::m_iTeamNum": {
-    "offsets": {
-      "windows": 836,
-      "linux": -1
-    },
-    "comment": "reads the current controller team"
-  },
   "CNetworkGameServerBase::m_Clients": {
     "offsets": {
-      "windows": 584,
-      "linux": 584
+      "windows": 616,
+      "linux": 616
     },
     "comment": "CUtlVector<CServerSideClient*> base offset"
-  },
-  "CBasePlayerController::FakeClientFlags": {
-    "offsets": {
-      "windows": 904,
-      "linux": 904
-    },
-    "comment": "controller fakeclient flags"
-  },
-  "CServerSideClient::m_UserIDString": {
-    "offsets": {
-      "windows": 56,
-      "linux": 56
-    },
-    "comment": "user id string"
   },
   "CServerSideClient::m_Name": {
     "offsets": {
@@ -117,26 +112,12 @@
     },
     "comment": "display name string"
   },
-  "CServerSideClient::m_nClientSlot": {
-    "offsets": {
-      "windows": 72,
-      "linux": 72
-    },
-    "comment": "client slot"
-  },
   "CServerSideClient::m_nEntityIndex": {
     "offsets": {
       "windows": 76,
       "linux": 76
     },
     "comment": "entity index"
-  },
-  "CServerSideClient::m_Server": {
-    "offsets": {
-      "windows": 80,
-      "linux": 80
-    },
-    "comment": "network server pointer"
   },
   "CServerSideClient::m_NetChannel": {
     "offsets": {
@@ -151,20 +132,6 @@
       "linux": 96
     },
     "comment": "connection-type byte"
-  },
-  "CServerSideClient::m_nSignonState": {
-    "offsets": {
-      "windows": 100,
-      "linux": 100
-    },
-    "comment": "signon state"
-  },
-  "CServerSideClient::m_pAttachedTo": {
-    "offsets": {
-      "windows": 144,
-      "linux": 144
-    },
-    "comment": "attached client pointer"
   },
   "CServerSideClient::m_bFakePlayer": {
     "offsets": {
@@ -200,5 +167,61 @@
       "linux": 322
     },
     "comment": "SourceTV flag"
+  },
+  "GameResourceServiceServer::m_pEntitySystem": {
+    "offsets": {
+      "windows": 88,
+      "linux": 88
+    },
+    "comment": "resolves the game entity system"
+  },
+  "CBaseEntity::m_iTeamNum": {
+    "offsets": {
+      "windows": 836,
+      "linux": -1
+    },
+    "comment": "reads the current controller team"
+  },
+  "CBasePlayerController::FakeClientFlags": {
+    "offsets": {
+      "windows": 904,
+      "linux": 904
+    },
+    "comment": "controller fakeclient flags"
+  },
+  "CServerSideClient::m_UserIDString": {
+    "offsets": {
+      "windows": 56,
+      "linux": 56
+    },
+    "comment": "user id string"
+  },
+  "CServerSideClient::m_nClientSlot": {
+    "offsets": {
+      "windows": 72,
+      "linux": 72
+    },
+    "comment": "client slot"
+  },
+  "CServerSideClient::m_Server": {
+    "offsets": {
+      "windows": 80,
+      "linux": 80
+    },
+    "comment": "network server pointer"
+  },
+  "CServerSideClient::m_nSignonState": {
+    "offsets": {
+      "windows": 100,
+      "linux": 100
+    },
+    "comment": "signon state"
+  },
+  "CServerSideClient::m_pAttachedTo": {
+    "offsets": {
+      "windows": 144,
+      "linux": 144
+    },
+    "comment": "attached client pointer"
   }
 }
